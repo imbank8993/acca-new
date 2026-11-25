@@ -67,6 +67,27 @@ function resolveVisibleOptions(field: FormField, formData: Record<string, any>) 
     return options.filter((opt) => !taken.has(String(opt.value)));
 }
 
+/** Kelompokkan field menjadi halaman berdasarkan page_break (multi-step) */
+function buildPages(rawFields: FormField[]): { title: string; fields: FormField[] }[] {
+    const pages: { title: string; fields: FormField[] }[] = [];
+    let currentPageFields: FormField[] = [];
+    let currentTitle = 'Bagian 1';
+    rawFields.forEach((field) => {
+        if (field.type === 'page_break') {
+            if (currentPageFields.length > 0) pages.push({ title: currentTitle, fields: currentPageFields });
+            currentPageFields = [];
+            currentTitle = field.pageTitle || field.label || `Bagian ${pages.length + 1}`;
+        } else {
+            currentPageFields.push(field);
+        }
+    });
+    if (currentPageFields.length > 0) pages.push({ title: currentTitle, fields: currentPageFields });
+    return pages;
+}
+
+/** Field yang hanya berisi satu kontrol sehingga <label htmlFor> bisa menunjuk ke sana */
+const SINGLE_CONTROL_TYPES = ['text', 'number', 'email', 'phone', 'url', 'date', 'time', 'datetime', 'textarea', 'select', 'slider', 'file'];
+
 export default function FormViewerPage() {
     const routeParams = useParams();
     const id = (routeParams?.id as string) || null;
@@ -214,6 +235,8 @@ export default function FormViewerPage() {
                         if (meJson.ok) loggedInUser = meJson.user;
                     }
                 } catch { /* ignored */ }
+                // Permintaan /me bisa selesai setelah id berganti — jangan timpa state form baru
+                if (version !== fetchVersion.current) return;
 
                 // ── Strict Access Control: Jika Form Privat, Pengguna Harus Logged-In ACCA ──
                 const isPublic = config?.is_public === true || config?.schema?.is_public === true || config?.schema?.is_link_public === true;
@@ -391,8 +414,15 @@ export default function FormViewerPage() {
         if (!formConfig) return;
         const allFields: FormField[] = formConfig.schema.fields || [];
 
-        // Validasi semua field sebelum submit
-        if (!validateFields(allFields)) return;
+        // Validasi per halaman: kalau field wajib di halaman sebelumnya belum terisi,
+        // pindahkan responden ke halaman itu alih-alih hanya menampilkan pesan.
+        const allPages = buildPages(allFields);
+        for (let idx = 0; idx < allPages.length; idx++) {
+            if (!validateFields(allPages[idx].fields)) {
+                if (idx !== currentStep) setCurrentStep(idx);
+                return;
+            }
+        }
 
         const submitVersion = fetchVersion.current;
         isSubmittingRef.current = true;
@@ -424,7 +454,9 @@ export default function FormViewerPage() {
                     buttonsStyling: false
                 });
             } else {
-                const data = await res.json();
+                // Respons error bisa berupa HTML (mis. 502 dari proxy) — jangan sampai
+                // gagal parse JSON lalu dilaporkan sebagai "kesalahan jaringan".
+                const data = await res.json().catch(() => ({}));
                 Swal.fire('Gagal', data.error || 'Terjadi kesalahan saat mengirim data.', 'error');
             }
         } catch (error) {
@@ -475,10 +507,10 @@ export default function FormViewerPage() {
             <div className={centeredShellClass}>
                 {pageHeader}
                 <div
-                    className="bg-white dark:bg-slate-800 rounded-2xl shadow-lg border border-slate-200/80 max-w-md w-full flex flex-col items-center text-center"
+                    className="public-form-status-card bg-white dark:bg-slate-800 rounded-2xl shadow-lg border border-slate-200/80 dark:border-slate-700 max-w-md w-full flex flex-col items-center text-center"
                     style={{ paddingTop: '40px', paddingBottom: '48px', paddingLeft: '32px', paddingRight: '32px', marginTop: centeredCardOffset }}
                 >
-                    <div className="w-20 h-20 bg-slate-50 dark:bg-slate-700 text-slate-400 dark:text-slate-300 rounded-full flex items-center justify-center text-4xl mb-8 border border-slate-100 shadow-sm">
+                    <div className="w-20 h-20 bg-slate-50 dark:bg-slate-700 text-slate-400 dark:text-slate-300 rounded-full flex items-center justify-center text-4xl mb-8 border border-slate-100 dark:border-slate-600 shadow-sm">
                         <i className="bi bi-door-closed-fill" />
                     </div>
                     <h2 className="text-2xl font-extrabold text-slate-800 dark:text-slate-100 mb-3 tracking-tight">Formulir Ditutup</h2>
@@ -495,10 +527,10 @@ export default function FormViewerPage() {
             <div className={centeredShellClass}>
                 {pageHeader}
                 <div
-                    className="bg-white dark:bg-slate-800 rounded-2xl shadow-lg border border-slate-200/80 max-w-md w-full flex flex-col items-center text-center"
+                    className="public-form-status-card bg-white dark:bg-slate-800 rounded-2xl shadow-lg border border-slate-200/80 dark:border-slate-700 max-w-md w-full flex flex-col items-center text-center"
                     style={{ paddingTop: '40px', paddingBottom: '48px', paddingLeft: '32px', paddingRight: '32px', marginTop: centeredCardOffset }}
                 >
-                    <div className="w-20 h-20 bg-rose-50 text-rose-500 rounded-full flex items-center justify-center text-4xl mb-8 border border-rose-100 shadow-sm">
+                    <div className="w-20 h-20 bg-rose-50 dark:bg-rose-500/15 text-rose-500 rounded-full flex items-center justify-center text-4xl mb-8 border border-rose-100 dark:border-rose-500/30 shadow-sm">
                         <i className="bi bi-shield-lock-fill" />
                     </div>
                     <h2 className="text-2xl font-extrabold text-slate-800 dark:text-slate-100 mb-3 tracking-tight">Formulir Terbatas</h2>
@@ -539,7 +571,7 @@ export default function FormViewerPage() {
                             marginBottom: '16px',
                             boxShadow: '0 4px 20px rgba(0,0,0,0.12)',
                         }}
-                        className="text-white relative overflow-hidden text-center"
+                        className="public-form-msg-card text-white relative overflow-hidden text-center"
                     >
                         <div className="relative z-10 flex flex-col items-center text-center">
                             <h2 style={{ fontSize: '24px', fontWeight: 800, letterSpacing: '-0.02em', margin: '0 0 6px 0', color: '#ffffff' }}>
@@ -559,7 +591,7 @@ export default function FormViewerPage() {
                             border: `1.5px solid ${theme.border}`,
                             boxShadow: '0 4px 24px rgba(0,0,0,0.06)',
                         }}
-                        className="text-center"
+                        className="public-form-msg-card text-center"
                     >
                         <div
                             style={{
@@ -591,6 +623,11 @@ export default function FormViewerPage() {
         );
     }
 
+    // Sama dengan getFormFlags di daftar form: tanpa pengaturan eksplisit, form publik
+    // boleh diisi ulang sedangkan form privat hanya sekali per akun.
+    const isLinkPublic = formConfig?.is_public === true || formConfig?.schema?.is_public === true || formConfig?.schema?.is_link_public === true;
+    const allowAnotherResponse = formConfig?.schema?.allow_multiple_responses ?? isLinkPublic;
+
     if (submitted) {
         return (
             <div className={shellClass}>
@@ -602,8 +639,8 @@ export default function FormViewerPage() {
                             backgroundColor: theme.surface,
                             padding: '48px 36px',
                             border: `1px solid ${theme.border}`,
-                            }}
-                        className="text-center"
+                        }}
+                        className="public-form-msg-card text-center"
                     >
                         <div
                             style={{
@@ -627,7 +664,7 @@ export default function FormViewerPage() {
                         <p style={{ fontSize: '13px', color: theme.muted, margin: '0 0 28px 0', lineHeight: '1.6' }}>
                             Terima kasih. Tanggapan Anda telah berhasil disimpan.
                         </p>
-                        <button
+                        {allowAnotherResponse && <button
                             type="button"
                             onClick={() => window.location.reload()}
                             style={{
@@ -649,7 +686,7 @@ export default function FormViewerPage() {
                         >
                             <i className="bi bi-arrow-counterclockwise text-sm" />
                             <span>Kirim Tanggapan Lain</span>
-                        </button>
+                        </button>}
                     </div>
                     <div style={{ marginTop: '24px', paddingBottom: '40px' }} className="text-center">
                         <p style={{ fontSize: '11px', color: theme.light }}>
@@ -664,24 +701,7 @@ export default function FormViewerPage() {
     const rawFields: FormField[] = formConfig.schema.fields || [];
 
     // ── Pengelompokan Halaman (Multi-Step Pages) Berdasarkan page_break ──
-    const pages: { title: string; fields: FormField[] }[] = [];
-    let currentPageFields: FormField[] = [];
-    let currentTitle = 'Bagian 1';
-
-    rawFields.forEach((field) => {
-        if (field.type === 'page_break') {
-            if (currentPageFields.length > 0) {
-                pages.push({ title: currentTitle, fields: currentPageFields });
-            }
-            currentPageFields = [];
-            currentTitle = field.pageTitle || field.label || `Bagian ${pages.length + 1}`;
-        } else {
-            currentPageFields.push(field);
-        }
-    });
-    if (currentPageFields.length > 0) {
-        pages.push({ title: currentTitle, fields: currentPageFields });
-    }
+    const pages = buildPages(rawFields);
 
     const activePage = pages[currentStep] || pages[0] || { title: 'Bagian 1', fields: rawFields };
 
@@ -715,11 +735,21 @@ export default function FormViewerPage() {
 
                 {/* ══ Form Fields Container Card ══ */}
                 <form
-                    onSubmit={handleSubmit} className="public-form-card form-responsive-card"
+                    onSubmit={(e) => {
+                        // Enter di kolom isian pada halaman yang belum terakhir memicu submit
+                        // implisit; arahkan ke halaman berikutnya seperti tombol "Selanjutnya".
+                        if (currentStep < pages.length - 1) {
+                            e.preventDefault();
+                            handleNextStep();
+                            return;
+                        }
+                        handleSubmit(e);
+                    }}
+                    className="public-form-card form-responsive-card"
                 >
                     {/* Stepper Header Bar jika terdapat lebih dari 1 bagian */}
                     {pages.length > 1 && (
-                        <div style={{ marginBottom: '28px', padding: '16px 20px', backgroundColor: theme.soft, border: `1px solid ${theme.border}`, borderRadius: '6px' }}>
+                        <div className="public-form-stepper" style={{ marginBottom: '28px', padding: '16px 20px', backgroundColor: theme.soft, border: `1px solid ${theme.border}`, borderRadius: '6px' }}>
                             <div className="flex items-center justify-between gap-2 overflow-x-auto pb-1">
                                 {pages.map((p, idx) => {
                                     const isCurrent = idx === currentStep;
@@ -758,6 +788,12 @@ export default function FormViewerPage() {
                                     );
                                 })}
                             </div>
+                            {/* Di HP judul langkah disembunyikan dari baris lingkaran — tampilkan langkah aktif di bawahnya */}
+                            <p className="sm:hidden" style={{ margin: '10px 0 0', fontSize: '12px', fontWeight: 700, color: theme.text, lineHeight: 1.35 }}>
+                                <span style={{ color: theme.brand, fontWeight: 800 }}>Langkah {currentStep + 1}/{pages.length}</span>
+                                <span style={{ color: theme.muted }}> · </span>
+                                {activePage.title}
+                            </p>
                         </div>
                     )}
 
@@ -801,6 +837,11 @@ export default function FormViewerPage() {
 
                     {/* Navigasi Tombol Multi-Step (Kembali, Selanjutnya, Kirim) */}
                     <div className="public-form-actions flex justify-between items-center gap-4">
+                        {uploadCount > 0 && (
+                            <p role="status" className="public-form-upload-note" style={{ fontSize: '12px', fontWeight: 600, color: theme.muted, margin: 0 }}>
+                                <i className="bi bi-cloud-arrow-up" /> Menunggu unggahan selesai…
+                            </p>
+                        )}
                         {currentStep > 0 ? (
                             <button
                                 type="button"
@@ -967,8 +1008,8 @@ function RenderField({
     if (field.type === 'divider') {
         return (
             <div className="w-full pt-4 pb-1">
-                <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider">{field.label}</h3>
-                <div className="mt-2.5 border-b border-slate-200" />
+                <h3 className="text-xs font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider">{field.label}</h3>
+                <div className="mt-2.5 border-b border-slate-200 dark:border-slate-700" />
             </div>
         );
     }
@@ -976,7 +1017,7 @@ function RenderField({
     return (
         <div className={`${widthClass} min-w-0`}>
             {/* Label dengan Jarak mb-1.5 & Indent 2px */}
-            <label id={`form-label-${field.id}`} htmlFor={`form-field-${field.id}`} style={{ display: 'block', fontSize: '13px', fontWeight: 700, color: theme.textStrong, marginBottom: '8px', paddingLeft: '2px', lineHeight: 1.3 }}>
+            <label id={`form-label-${field.id}`} htmlFor={SINGLE_CONTROL_TYPES.includes(field.type) ? `form-field-${field.id}` : undefined} style={{ display: 'block', fontSize: '13px', fontWeight: 700, color: theme.textStrong, marginBottom: '8px', paddingLeft: '2px', lineHeight: 1.3 }}>
                 {field.label}
                 {field.required && <span style={{ color: '#e11d48', marginLeft: '4px', fontWeight: 800 }}>*</span>}
             </label>
@@ -1037,11 +1078,11 @@ function RenderField({
             )}
 
             {field.type === 'radio' && (
-                <div className="space-y-3 pt-1 pl-0.5">
+                <div className="public-form-options space-y-3 pt-1 pl-0.5" role="radiogroup" aria-labelledby={`form-label-${field.id}`}>
                     {fieldOptions.map((opt) => {
                         const isSelected = value === opt.value;
                         return (
-                            <label key={opt.value} className="flex items-center gap-3 cursor-pointer group">
+                            <label key={opt.value} className={`public-form-option flex items-center gap-3 cursor-pointer group${isSelected ? ' is-selected' : ''}`}>
                                 <span className="relative inline-flex items-center justify-center w-4 h-4 shrink-0">
                                     <input
                                         type="radio"
@@ -1062,11 +1103,11 @@ function RenderField({
             )}
 
             {field.type === 'checkbox' && (
-                <div className="space-y-3 pt-1 pl-0.5">
+                <div className="public-form-options space-y-3 pt-1 pl-0.5" role="group" aria-labelledby={`form-label-${field.id}`}>
                     {fieldOptions.map((opt) => {
                         const checked = Array.isArray(value) && value.includes(opt.value);
                         return (
-                            <label key={opt.value} className="flex items-center gap-3 cursor-pointer group">
+                            <label key={opt.value} className={`public-form-option flex items-center gap-3 cursor-pointer group${checked ? ' is-selected' : ''}`}>
                                 <span className="relative inline-flex items-center justify-center w-4 h-4 shrink-0">
                                     <input
                                         type="checkbox"
@@ -1117,7 +1158,7 @@ function RenderField({
                                 </button>
                             );
                         })}
-                        {value && <span className="text-xs font-bold text-slate-600 ml-2">({value} / {field.maxRating || 5})</span>}
+                        {value && <span className="text-xs font-bold text-slate-600 dark:text-slate-300 ml-2">({value} / {field.maxRating || 5})</span>}
                     </div>
                 </div>
             )}
@@ -1135,7 +1176,7 @@ function RenderField({
                     />
                     <div className="flex justify-between text-xs font-semibold text-slate-500 dark:text-slate-400">
                         <span>Min: {field.min ?? 1}</span>
-                        <span className="text-[#3083FF] font-bold bg-blue-50 px-2.5 py-0.5 rounded">Nilai: {value ?? field.min ?? 1}</span>
+                        <span className="text-[#3083FF] dark:text-blue-400 font-bold bg-blue-50 dark:bg-blue-500/15 px-2.5 py-0.5 rounded">Nilai: {value ?? field.min ?? 1}</span>
                         <span>Maks: {field.max ?? 10}</span>
                     </div>
                 </div>
@@ -1154,10 +1195,11 @@ function RenderField({
                                 setUploading(true); void onUpload?.(Array.from(files)).finally(() => { input.value = ''; setUploading(false); });
                             }
                         }}
+                        className="public-form-file focus:ring-2 focus:ring-[#3083FF]/20 focus:border-[#3083FF] transition-all"
                         style={{
                             borderRadius: '10px',
-                            height: '44px',
-                            padding: '8px 20px',
+                            minHeight: '44px',
+                            padding: '8px 12px',
                             border: `1px solid ${theme.fieldBorder}`,
                             backgroundColor: theme.surface,
                             color: theme.text,
@@ -1167,11 +1209,19 @@ function RenderField({
                             width: '100%',
                             boxSizing: 'border-box',
                         }}
-                        className="focus:ring-2 focus:ring-[#3083FF]/20 focus:border-[#3083FF] transition-all"
                     />
                     <p style={{ fontSize: '11px', color: theme.light, marginTop: '6px', paddingLeft: '2px' }}>Maksimum {Math.min(field.maxSize || 5, 10)} MB</p>
-                    {uploading && <p role="status">Mengunggah berkas…</p>}
-                    {Array.isArray(value) && value.length > 0 && <p className="text-sm break-all">{formDisplayValue(value)}</p>}
+                    {uploading && (
+                        <p role="status" style={{ fontSize: '12px', fontWeight: 600, color: theme.brand, marginTop: '6px', paddingLeft: '2px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                            <span className="animate-spin inline-block w-3 h-3 border-2 border-current border-t-transparent rounded-full" /> Mengunggah berkas…
+                        </p>
+                    )}
+                    {Array.isArray(value) && value.length > 0 && (
+                        <p className="break-all" style={{ fontSize: '12px', fontWeight: 600, color: theme.text, marginTop: '6px', paddingLeft: '2px', display: 'flex', alignItems: 'flex-start', gap: '6px' }}>
+                            <i className="bi bi-paperclip" style={{ color: '#059669', flexShrink: 0 }} />
+                            <span>{formDisplayValue(value)}</span>
+                        </p>
+                    )}
                 </div>
             )}
 
@@ -1183,7 +1233,7 @@ function RenderField({
                         field.type === 'datetime' ? 'datetime-local' :
                         field.type
                     }
-                    value={value || ''}
+                    value={value ?? ''}
                     onChange={(e) => onChange(e.target.value)}
                     placeholder={field.placeholder}
                     min={field.min as any}

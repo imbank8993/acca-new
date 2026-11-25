@@ -10,6 +10,18 @@ import { escapeFormHtml, formDisplayValue } from '@acca/shared';
 import { useRef } from 'react';
 import { useDashboardUser } from '@/components/UserContext';
 
+/** Teks jawaban untuk tabel/detail: value opsi diterjemahkan ke label yang dilihat responden */
+function answerText(field: any, val: any): string {
+    if (['radio', 'select', 'checkbox'].includes(field?.type) && Array.isArray(field.options)) {
+        const toLabel = (v: any) => {
+            const opt = field.options.find((o: any) => o && typeof o === 'object' && String(o.value) === String(v));
+            return opt?.label ?? v;
+        };
+        return formDisplayValue(Array.isArray(val) ? val.map(toLabel) : toLabel(val));
+    }
+    return formDisplayValue(val);
+}
+
 function ResponsesContent() {
     const searchParams = useSearchParams();
     const router = useRouter();
@@ -31,6 +43,13 @@ function ResponsesContent() {
     useEffect(() => {
         setMounted(true);
     }, []);
+
+    useEffect(() => {
+        if (!selectedResponse) return;
+        const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setSelectedResponse(null); };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, [selectedResponse]);
 
     useEffect(() => {
         if (!mounted) return;
@@ -72,8 +91,9 @@ function ResponsesContent() {
                 Swal.fire('Gagal Memuat', data.error || 'Gagal memuat hasil tanggapan form', 'error');
             }
         } catch (error) {
+            if (version !== fetchVersion.current) return;
             console.error('Error fetching responses:', error);
-            Swal.fire('Error', 'Terjadi kesalahan server saat mengambil data', 'error');
+            Swal.fire('Gagal Memuat', (error as any)?.message || 'Terjadi kesalahan server saat mengambil data', 'error');
         } finally {
             if (version === fetchVersion.current) setLoading(false);
         }
@@ -105,7 +125,7 @@ function ResponsesContent() {
             const res = await fetch(`/api/forms/${formId}/responses?responseId=${encodeURIComponent(item.id)}`, {
                 method: 'DELETE',
             });
-            const json = await res.json();
+            const json = await res.json().catch(() => ({}));
 
             if (!res.ok || !json.success) {
                 Swal.fire('Gagal', json.error || 'Tanggapan gagal dihapus', 'error');
@@ -142,9 +162,9 @@ function ResponsesContent() {
     if (loading) {
         return (
             <div className="w-full">
-                <div 
-                    className="print:hidden w-full relative overflow-hidden" 
-                    style={{ 
+                <div
+                    className="resp-banner print:hidden w-full relative overflow-hidden"
+                    style={{
                         marginBottom: '24px',
                         borderRadius: '8px',
                         background: 'linear-gradient(135deg, #3083ff 0%, #c2185b 100%)',
@@ -155,8 +175,8 @@ function ResponsesContent() {
                     <div className="relative z-10 flex items-center gap-4">
                         <Link
                             href="/form"
-                            style={{ borderRadius: '8px' }}
-                            className="w-10 h-10 bg-white dark:bg-slate-900/20 hover:bg-white dark:bg-slate-900/30 backdrop-blur-sm border border-white/30 flex items-center justify-center text-white transition-colors flex-shrink-0"
+                            style={{ borderRadius: '8px', backgroundColor: 'rgba(255, 255, 255, 0.15)' }}
+                            className="w-10 h-10 hover:bg-white/25 backdrop-blur-sm border border-white/30 flex items-center justify-center text-white transition-colors flex-shrink-0"
                             title="Kembali ke Daftar Form"
                         >
                             <i className="bi bi-arrow-left text-lg" />
@@ -177,8 +197,8 @@ function ResponsesContent() {
                         className="text-center"
                     >
                         <div className="animate-spin inline-block w-10 h-10 border-4 border-blue-100 dark:border-blue-800/50 border-t-[#3083FF] rounded-full mb-4"></div>
-                        <p style={{ fontSize: '15px', fontWeight: 800, color: '#334155', margin: 0 }}>Memuat Hasil Tanggapan & Analisis...</p>
-                        <p style={{ fontSize: '13px', color: '#64748b', marginTop: '6px' }}>Mohon tunggu sebentar, sedang menyinkronkan data.</p>
+                        <p style={{ fontSize: '15px', fontWeight: 800, color: 'var(--n-text)', margin: 0 }}>Memuat Hasil Tanggapan & Analisis...</p>
+                        <p style={{ fontSize: '13px', color: 'var(--n-muted)', marginTop: '6px' }}>Mohon tunggu sebentar, sedang menyinkronkan data.</p>
                     </div>
                 </div>
             </div>
@@ -266,10 +286,50 @@ function ResponsesContent() {
                         display: block !important;
                     }
                 }
+
+                .resp-tab-short { display: none; }
+
+                /* ── HP (≤767px) ── */
+                @media (max-width: 767px) {
+                    .resp-banner { padding: 16px !important; margin-bottom: 16px !important; }
+                    .resp-banner-row { gap: 14px !important; }
+                    .resp-banner h1 { font-size: 18px !important; }
+                    .resp-banner p { font-size: 12.5px !important; }
+                    .resp-banner-actions { width: 100%; display: grid !important; grid-template-columns: 1fr 1fr; gap: 8px !important; }
+                    .resp-banner-actions button { justify-content: center; width: 100%; padding: 0 10px !important; font-size: 12.5px !important; height: 42px !important; }
+
+                    .resp-kpis { gap: 10px !important; margin-bottom: 16px !important; }
+                    .resp-kpis > div { padding: 12px !important; gap: 10px !important; min-width: 0; }
+                    .resp-kpis > div > div:first-child { width: 36px; height: 36px; font-size: 16px; }
+                    .resp-kpis > div > div:last-child { min-width: 0; }
+                    .resp-kpis h4 { font-size: 16px !important; }
+                    .resp-kpis h4 span { display: block; font-size: 10.5px; }
+                    .resp-kpis p { font-size: 9px !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+                    .resp-tabbar { flex-direction: column; align-items: stretch !important; padding-bottom: 12px !important; margin-bottom: 14px !important; }
+                    .resp-tabs { display: grid !important; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px !important; }
+                    .resp-tabs button { justify-content: center; padding: 0 6px !important; height: 40px !important; min-width: 0; gap: 6px !important; }
+                    .resp-tab-long { display: none; }
+                    .resp-tab-short { display: inline; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+                    .resp-search { width: 100% !important; }
+                    .resp-search input { height: 42px !important; font-size: 16px !important; }
+
+                    .resp-q-card { padding: 16px !important; }
+                    .resp-table-card { padding: 12px !important; }
+
+                    .resp-modal-overlay { padding: 0 !important; align-items: flex-end !important; }
+                    .resp-modal { width: 100% !important; border-radius: 16px 16px 0 0 !important; max-height: 92dvh; }
+                    .resp-modal-head { padding: 14px 16px !important; }
+                    .resp-modal-head h3 { font-size: 15px !important; line-height: 1.25 !important; }
+                    .resp-modal-head i.bi-person-lines-fill { display: none; }
+                    .resp-modal-body { padding: 16px !important; max-height: none !important; flex: 1 1 auto; }
+                    .resp-modal-foot { padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px)) !important; }
+                    .resp-modal-foot button { flex: 1 1 0; font-size: 13px !important; padding: 10px 12px !important; }
+                }
             `}</style>
             {/* Header Banner — Informasi */}
-            <div 
-                className="print:hidden w-full relative overflow-hidden" 
+            <div
+                className="resp-banner print:hidden w-full relative overflow-hidden"
                 style={{ 
                     marginBottom: '24px',
                     borderRadius: '8px',
@@ -282,8 +342,8 @@ function ResponsesContent() {
                 <div className="absolute top-0 right-0 w-64 h-full opacity-10 pointer-events-none" style={{ background: 'radial-gradient(circle, #ffffff 0%, transparent 70%)', transform: 'translate(30%, -20%)' }}></div>
                 <div className="absolute bottom-0 left-0 w-48 h-full opacity-10 pointer-events-none" style={{ background: 'radial-gradient(circle, #ffffff 0%, transparent 70%)', transform: 'translate(-20%, 30%)' }}></div>
 
-                <div className="relative z-10 flex items-center justify-between flex-wrap gap-6">
-                    <div className="flex items-center gap-4">
+                <div className="relative z-10 flex items-center justify-between flex-wrap gap-6 resp-banner-row">
+                    <div className="flex items-center gap-4 min-w-0">
                         <Link
                             href="/form"
                             style={{ borderRadius: '8px', backgroundColor: 'rgba(255, 255, 255, 0.15)', backdropFilter: 'blur(4px)' }}
@@ -292,18 +352,19 @@ function ResponsesContent() {
                         >
                             <i className="bi bi-arrow-left text-lg" />
                         </Link>
-                        <div>
+                        <div className="min-w-0">
                             <h1 className="text-2xl font-black text-white m-0 leading-tight drop-shadow-sm">
                                 Tanggapan dan Statistik
                             </h1>
-                            <p className="text-blue-100 mt-1 mb-0 text-sm opacity-90 font-medium">
+                            <p className="text-blue-100 mt-1 mb-0 text-sm opacity-90 font-medium break-words">
                                 {formTitle}
                             </p>
                         </div>
                     </div>
                     
-                    <div className="flex items-center gap-3">
+                    <div className="resp-banner-actions flex items-center gap-3">
                         <button
+                            type="button"
                             onClick={handlePrintSummary}
                             style={{
                                 borderRadius: '6px',
@@ -320,12 +381,13 @@ function ResponsesContent() {
                                 gap: '8px',
                                 cursor: 'pointer'
                             }}
-                            className="hover:bg-white dark:bg-slate-900/25 transition-colors"
+                            className="hover:bg-white/25 transition-colors"
                         >
                             <i className="bi bi-printer text-base" />
                             <span>Cetak Laporan</span>
                         </button>
                         <button
+                            type="button"
                             onClick={handleExportExcel}
                             style={{
                                 borderRadius: '6px',
@@ -342,7 +404,7 @@ function ResponsesContent() {
                                 cursor: 'pointer',
                                 boxShadow: '0 2px 4px rgba(0,0,0,0.1)'
                             }}
-                            className="hover:bg-blue-50 dark:hover:bg-blue-900/30 dark:bg-blue-900/30 transition-colors text-[#3083FF] dark:text-blue-400"
+                            className="hover:bg-blue-50 transition-colors"
                         >
                             <i className="bi bi-file-earmark-spreadsheet-fill text-base text-emerald-600" />
                             <span>EXPORT</span>
@@ -359,7 +421,7 @@ function ResponsesContent() {
 
             <div className="w-full space-y-6">
                 {/* ── KARTU STATISTIK UTAMA (KPI CARDS) ── */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4" style={{ marginBottom: '24px' }}>
+                <div className="resp-kpis grid grid-cols-2 lg:grid-cols-4 gap-4" style={{ marginBottom: '24px' }}>
                     <div 
                         style={{ 
                             borderRadius: '6px', 
@@ -372,7 +434,7 @@ function ResponsesContent() {
                             gap: '14px' 
                         }}
                     >
-                        <div style={{ borderRadius: '4px' }} className="w-11 h-11 bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center justify-center text-xl flex-shrink-0">
+                        <div style={{ borderRadius: '4px' }} className="w-11 h-11 bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/30 flex items-center justify-center text-xl flex-shrink-0">
                             <i className="bi bi-inbox-fill" />
                         </div>
                         <div>
@@ -414,12 +476,12 @@ function ResponsesContent() {
                             gap: '14px' 
                         }}
                     >
-                        <div style={{ borderRadius: '4px' }} className="w-11 h-11 bg-purple-50 text-purple-700 border border-purple-200 flex items-center justify-center text-xl flex-shrink-0">
+                        <div style={{ borderRadius: '4px' }} className="w-11 h-11 bg-purple-50 dark:bg-purple-500/15 text-purple-700 dark:text-purple-400 border border-purple-200 dark:border-purple-500/30 flex items-center justify-center text-xl flex-shrink-0">
                             <i className="bi bi-clock-history" />
                         </div>
                         <div>
                             <p style={{ fontSize: '10px', fontWeight: 800, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.05em', margin: '0 0 2px 0' }}>TANGGAPAN TERAKHIR</p>
-                            <h4 style={{ fontSize: '13px', fontWeight: 800, color: 'var(--n-text)', margin: 0 }} className="truncate max-w-[160px]">{latestSubmissionDate}</h4>
+                            <h4 style={{ fontSize: '13px', fontWeight: 800, color: 'var(--n-text)', margin: 0 }} className="truncate">{latestSubmissionDate}</h4>
                         </div>
                     </div>
 
@@ -435,7 +497,7 @@ function ResponsesContent() {
                             gap: '14px' 
                         }}
                     >
-                        <div style={{ borderRadius: '4px' }} className="w-11 h-11 bg-amber-50 text-amber-700 border border-amber-200 flex items-center justify-center text-xl flex-shrink-0">
+                        <div style={{ borderRadius: '4px' }} className="w-11 h-11 bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-500/30 flex items-center justify-center text-xl flex-shrink-0">
                             <i className="bi bi-pie-chart-fill" />
                         </div>
                         <div>
@@ -449,13 +511,17 @@ function ResponsesContent() {
                 </div>
 
                 {/* ── NAVIGASI TAB MODAL (CHARTS VS TABLE) ── */}
-                <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-700/50 pb-4 mb-6 print:hidden">
-                    <div className="flex items-center gap-2">
+                <div className="resp-tabbar flex items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-700/50 pb-4 mb-6 print:hidden">
+                    <div className="resp-tabs flex items-center gap-2" role="tablist">
                         <button
+                            type="button"
+                            role="tab"
+                            aria-selected={activeTab === 'charts'}
                             onClick={() => setActiveTab('charts')}
                             style={{
                                 borderRadius: '4px',
-                                padding: '8px 18px',
+                                padding: '0 18px',
+                                height: '36px',
                                 fontSize: '12px',
                                 fontWeight: 800,
                                 backgroundColor: activeTab === 'charts' ? 'var(--n-primary)' : 'var(--n-card)',
@@ -469,10 +535,14 @@ function ResponsesContent() {
                             className="transition-all shadow-2xs"
                         >
                             <i className="bi bi-bar-chart-line-fill text-sm" />
-                            <span>Ringkasan & Grafik Statistik</span>
+                            <span className="resp-tab-long">Ringkasan & Grafik Statistik</span>
+                            <span className="resp-tab-short">Grafik</span>
                         </button>
 
                         <button
+                            type="button"
+                            role="tab"
+                            aria-selected={activeTab === 'table'}
                             onClick={() => setActiveTab('table')}
                             style={{
                                 borderRadius: '4px',
@@ -491,10 +561,14 @@ function ResponsesContent() {
                             className="transition-all shadow-2xs"
                         >
                             <i className="bi bi-table text-sm" />
-                            <span>Tabel Tanggapan Individual ({responses.length})</span>
+                            <span className="resp-tab-long">Tabel Tanggapan Individual ({responses.length})</span>
+                            <span className="resp-tab-short">Tabel ({responses.length})</span>
                         </button>
 
                         <button
+                            type="button"
+                            role="tab"
+                            aria-selected={activeTab === 'seleksi'}
                             onClick={() => setActiveTab('seleksi')}
                             style={{
                                 borderRadius: '4px',
@@ -513,12 +587,13 @@ function ResponsesContent() {
                             className="transition-all shadow-2xs"
                         >
                             <i className="bi bi-funnel-fill text-sm" />
-                            <span>Kuota & Hasil Seleksi</span>
+                            <span className="resp-tab-long">Kuota & Hasil Seleksi</span>
+                            <span className="resp-tab-short">Seleksi</span>
                         </button>
                     </div>
 
                     {activeTab === 'table' && (
-                        <div className="relative w-64 flex items-center">
+                        <div className="resp-search relative w-64 flex items-center">
                             <i className="bi bi-search absolute left-3 text-slate-400 text-sm" style={{ top: '50%', transform: 'translateY(-50%)' }} />
                             <input
                                 type="text"
@@ -536,10 +611,10 @@ function ResponsesContent() {
                 {(activeTab === 'charts' || typeof window !== 'undefined' && window.matchMedia('print').matches) && (
                     <div className="flex flex-col gap-4 clear-both w-full" style={{ marginTop: '12px' }}>
                         {responses.length === 0 ? (
-                            <div style={{ borderRadius: '6px', padding: '64px', backgroundColor: 'var(--n-card)', border: '1px solid var(--n-border)' }} className="text-center text-slate-500 dark:text-slate-400">
+                            <div style={{ borderRadius: '6px', padding: '56px 24px', backgroundColor: 'var(--n-card)', border: '1px solid var(--n-border)' }} className="text-center text-slate-500 dark:text-slate-400">
                                 <i className="bi bi-pie-chart text-4xl block mb-2 opacity-40 text-blue-600" />
-                                <p style={{ fontSize: '14px', fontWeight: 700, color: '#334155' }}>Belum Ada Tanggapan Masuk</p>
-                                <p style={{ fontSize: '11px', color: '#64748b', marginTop: '4px' }}>Grafik statistik dan analisis persentase akan muncul secara otomatis setelah responden mengisi formulir ini.</p>
+                                <p style={{ fontSize: '14px', fontWeight: 700, color: 'var(--n-text)' }}>Belum Ada Tanggapan Masuk</p>
+                                <p style={{ fontSize: '11px', color: 'var(--n-muted)', marginTop: '4px' }}>Grafik statistik dan analisis persentase akan muncul secara otomatis setelah responden mengisi formulir ini.</p>
                             </div>
                         ) : (
                             inputFields.map((f: any, idx: number) => {
@@ -548,6 +623,14 @@ function ResponsesContent() {
                                 const isChoiceField = ['radio', 'select', 'checkbox', 'dropdown'].includes(type);
                                 const isRatingField = type === 'rating';
                                 const isNumberField = type === 'number';
+                                const maxRating = Math.max(1, Number(f.maxRating) || 5);
+                                // Jawaban pilihan disimpan sebagai value opsi (mis. "laki-laki"), sedangkan
+                                // daftar batang memakai label ("Laki-laki"). Tanpa pemetaan ini setiap
+                                // opsi tampil 0% dan value mentah muncul sebagai batang tambahan.
+                                const optionLabelOf = (raw: string) => {
+                                    const opt = Array.isArray(f.options) ? f.options.find((o: any) => typeof o === 'object' && o && String(o.value) === raw) : null;
+                                    return opt?.label ? String(opt.label) : raw;
+                                };
 
                                 // Hitung Frekuensi Jawaban
                                 const optionCounts: Record<string, number> = {};
@@ -555,6 +638,7 @@ function ResponsesContent() {
                                 let numericSum = 0;
                                 let numericMin = Infinity;
                                 let numericMax = -Infinity;
+                                let numericCount = 0;
                                 const textAnswers: string[] = [];
 
                                 responses.forEach((resp) => {
@@ -565,14 +649,17 @@ function ResponsesContent() {
                                         if (Array.isArray(val)) {
                                             val.forEach(v => {
                                                 const s = String(v).trim();
-                                                if (s) optionCounts[s] = (optionCounts[s] || 0) + 1;
+                                                const key = isChoiceField ? optionLabelOf(s) : s;
+                                                if (s) optionCounts[key] = (optionCounts[key] || 0) + 1;
                                             });
                                         } else if (isChoiceField || isRatingField) {
                                             const s = String(val).trim();
-                                            optionCounts[s] = (optionCounts[s] || 0) + 1;
+                                            const key = isChoiceField ? optionLabelOf(s) : s;
+                                            optionCounts[key] = (optionCounts[key] || 0) + 1;
                                         } else if (isNumberField) {
                                             const num = Number(val);
                                             if (!isNaN(num)) {
+                                                numericCount++;
                                                 numericSum += num;
                                                 if (num < numericMin) numericMin = num;
                                                 if (num > numericMax) numericMax = num;
@@ -606,11 +693,11 @@ function ResponsesContent() {
                                             border: '1px solid var(--n-border)',
                                             boxShadow: '0 1px 2px rgba(0,0,0,0.03)'
                                         }}
-                                        className="break-inside-avoid"
+                                        className="resp-q-card break-inside-avoid"
                                     >
                                         {/* Header Card Pertanyaan */}
                                         <div className="flex flex-col gap-1.5 pb-5 mb-5 border-b-2 border-dashed border-slate-200 dark:border-slate-700/50">
-                                            <div className="flex items-center justify-between">
+                                            <div className="flex items-center justify-between flex-wrap gap-2">
                                                 <span className="text-[10px] font-black uppercase text-[#3083FF] dark:text-blue-400 tracking-widest bg-blue-50 dark:bg-blue-900/30 px-2 py-0.5 rounded border border-blue-100 dark:border-blue-800/50 shadow-sm">
                                                     Pertanyaan #{idx + 1} • {type.toUpperCase()}
                                                 </span>
@@ -636,16 +723,16 @@ function ResponsesContent() {
 
                                                         return (
                                                             <div key={opt} className="flex flex-col gap-1.5">
-                                                                <div className="flex items-center justify-between text-[13px] font-bold">
-                                                                    <span className="text-slate-800 flex items-center gap-2.5">
+                                                                <div className="flex items-start justify-between gap-3 text-[13px] font-bold">
+                                                                    <span className="text-slate-800 dark:text-slate-200 flex items-center gap-2.5 min-w-0 break-words">
                                                                         <span 
                                                                             className="w-2.5 h-2.5 rounded-full inline-block flex-shrink-0 shadow-sm"
                                                                             style={{ backgroundColor: palette.bg }}
                                                                         />
                                                                         {opt}
                                                                     </span>
-                                                                    <div className="flex items-center gap-3">
-                                                                        <span className="text-slate-500 dark:text-slate-400 text-[11px] font-semibold">{count} tanggapan</span>
+                                                                    <div className="flex items-center gap-3 shrink-0">
+                                                                        <span className="text-slate-500 dark:text-slate-400 text-[11px] font-semibold whitespace-nowrap">{count} tanggapan</span>
                                                                         <span 
                                                                             className="px-2 py-0.5 text-[11px] font-black rounded"
                                                                             style={{ backgroundColor: palette.light, color: palette.bg }}
@@ -655,7 +742,7 @@ function ResponsesContent() {
                                                                     </div>
                                                                 </div>
                                                                 {/* Progress bar container */}
-                                                                <div className="w-full bg-slate-100 h-1.5 rounded-full overflow-hidden shadow-inner">
+                                                                <div className="w-full bg-slate-100 dark:bg-slate-800 h-1.5 rounded-full overflow-hidden shadow-inner">
                                                                     <div 
                                                                         className="h-full rounded-full transition-all duration-700 ease-out"
                                                                         style={{ 
@@ -674,14 +761,14 @@ function ResponsesContent() {
                                         {/* GRAFIK RATING BINTANG (1-5 STARS) */}
                                         {isRatingField && (
                                             <div className="flex flex-col gap-4 clear-both w-full" style={{ marginTop: '12px' }}>
-                                                <div className="w-fit self-end flex bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-200 shadow-sm overflow-hidden mb-3" style={{ borderRadius: '6px' }}>
-                                                    <div className="flex flex-col items-center justify-center bg-amber-100/40 border-r border-amber-200/60" style={{ padding: '6px 10px' }}>
+                                                <div className="w-fit self-end flex bg-gradient-to-r from-amber-50 to-orange-50 dark:from-amber-500/10 dark:to-orange-500/10 border border-amber-200 dark:border-amber-500/30 shadow-sm overflow-hidden mb-3" style={{ borderRadius: '6px' }}>
+                                                    <div className="flex flex-col items-center justify-center bg-amber-100/40 dark:bg-amber-500/10 border-r border-amber-200/60 dark:border-amber-500/30" style={{ padding: '6px 10px' }}>
                                                         <span className="text-lg font-black text-amber-600 leading-none mb-1">
                                                             {(totalAnsweredCount > 0 
                                                                 ? (Object.entries(optionCounts).reduce((acc, [k, v]) => acc + (Number(k) || 0) * v, 0) / totalAnsweredCount).toFixed(1)
                                                                 : '0.0')}
                                                         </span>
-                                                        <span className="text-[10px] font-bold text-amber-700/80 uppercase tracking-widest">Rata-rata</span>
+                                                        <span className="text-[10px] font-bold text-amber-700/80 dark:text-amber-400/80 uppercase tracking-widest">Rata-rata / {maxRating}</span>
                                                     </div>
                                                     <div className="flex items-center gap-1.5 text-amber-400 text-base" style={{ padding: '6px 10px' }}>
                                                         <i className="bi bi-star-fill" />
@@ -693,21 +780,21 @@ function ResponsesContent() {
                                                 </div>
 
                                                 <div className="flex flex-col gap-2.5 px-1 mt-1">
-                                                {[5, 4, 3, 2, 1].map((star) => {
+                                                {Array.from({ length: maxRating }, (_, i) => maxRating - i).map((star) => {
                                                     const count = optionCounts[String(star)] || 0;
                                                     const pct = totalAnsweredCount > 0 ? Math.round((count / totalAnsweredCount) * 100) : 0;
                                                     return (
                                                         <div key={star} className="flex items-center gap-3 text-xs">
-                                                            <span className="w-10 font-bold text-slate-700 dark:text-slate-300 flex items-center justify-end gap-1 text-[13px]">
+                                                            <span className="w-10 shrink-0 font-bold text-slate-700 dark:text-slate-300 flex items-center justify-end gap-1 text-[13px]">
                                                                 {star} <i className="bi bi-star-fill text-amber-400 text-[11px]" />
                                                             </span>
-                                                            <div className="flex-1 bg-slate-100 h-1.5 rounded-full overflow-hidden shadow-inner">
+                                                            <div className="flex-1 bg-slate-100 dark:bg-slate-800 h-1.5 rounded-full overflow-hidden shadow-inner">
                                                                 <div 
                                                                     className="h-full bg-amber-400 rounded-full transition-all duration-700 ease-out"
                                                                     style={{ width: `${pct}%` }}
                                                                 />
                                                             </div>
-                                                            <span className="w-20 text-right text-slate-500 dark:text-slate-400 text-[11px] font-bold">
+                                                            <span className="w-20 shrink-0 text-right text-slate-500 dark:text-slate-400 text-[11px] font-bold">
                                                                 {count} ({pct}%)
                                                             </span>
                                                         </div>
@@ -723,18 +810,18 @@ function ResponsesContent() {
                                                 <div className="bg-slate-50 dark:bg-slate-800/50 p-3 rounded border border-slate-200 dark:border-slate-700/50 text-center">
                                                     <span className="text-[10px] font-extrabold text-slate-500 dark:text-slate-400 uppercase block">Rata-Rata</span>
                                                     <span className="text-base font-black text-[#3083FF] dark:text-blue-400">
-                                                        {totalAnsweredCount > 0 ? (numericSum / totalAnsweredCount).toFixed(2) : 0}
+                                                        {numericCount > 0 ? (numericSum / numericCount).toFixed(2) : 0}
                                                     </span>
                                                 </div>
                                                 <div className="bg-slate-50 dark:bg-slate-800/50 p-3 rounded border border-slate-200 dark:border-slate-700/50 text-center">
                                                     <span className="text-[10px] font-extrabold text-slate-500 dark:text-slate-400 uppercase block">Nilai Tertinggi</span>
-                                                    <span className="text-base font-black text-emerald-700">
+                                                    <span className="text-base font-black text-emerald-700 dark:text-emerald-400">
                                                         {numericMax !== -Infinity ? numericMax : 0}
                                                     </span>
                                                 </div>
                                                 <div className="bg-slate-50 dark:bg-slate-800/50 p-3 rounded border border-slate-200 dark:border-slate-700/50 text-center">
                                                     <span className="text-[10px] font-extrabold text-slate-500 dark:text-slate-400 uppercase block">Nilai Terendah</span>
-                                                    <span className="text-base font-black text-rose-600">
+                                                    <span className="text-base font-black text-rose-600 dark:text-rose-400">
                                                         {numericMin !== Infinity ? numericMin : 0}
                                                     </span>
                                                 </div>
@@ -752,10 +839,10 @@ function ResponsesContent() {
                                                             key={txtIdx} 
                                                             className="text-xs text-slate-700 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/50 p-2.5 rounded font-medium flex items-start gap-2"
                                                         >
-                                                            <span className="text-[10px] font-bold text-slate-400 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700/50 px-1.5 py-0.5 rounded">
+                                                            <span className="shrink-0 text-[10px] font-bold text-slate-400 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700/50 px-1.5 py-0.5 rounded">
                                                                 #{txtIdx + 1}
                                                             </span>
-                                                            <span className="flex-1 whitespace-pre-wrap">{txt}</span>
+                                                            <span className="flex-1 min-w-0 whitespace-pre-wrap break-words">{txt}</span>
                                                         </div>
                                                     ))
                                                 )}
@@ -773,24 +860,24 @@ function ResponsesContent() {
                     <div 
                         style={{ 
                             borderRadius: '6px', 
-                            padding: '24px 28px', 
-                            backgroundColor: 'var(--n-card)', 
-                            border: '1px solid var(--n-border)', 
+                            padding: '24px 28px',
+                            backgroundColor: 'var(--n-card)',
+                            border: '1px solid var(--n-border)',
                             boxShadow: '0 1px 3px rgba(0,0,0,0.04)',
                             marginTop: '12px',
                             clear: 'both'
                         }}
-                        className="print:block w-full"
+                        className="resp-table-card print:block w-full"
                     >
                         {filteredResponses.length === 0 ? (
-                            <div style={{ padding: '64px', textAlign: 'center', color: '#94a3b8' }}>
+                            <div style={{ padding: '48px 16px', textAlign: 'center', color: 'var(--n-muted)' }}>
                                 <i className="bi bi-inbox text-4xl block mb-2 opacity-40 text-[#3083FF] dark:text-blue-400"></i>
-                                <p style={{ fontSize: '13px', color: '#64748b', fontWeight: 600 }}>Tidak ada tanggapan ditemukan.</p>
+                                <p style={{ fontSize: '13px', color: 'var(--n-muted)', fontWeight: 600 }}>Tidak ada tanggapan ditemukan.</p>
                             </div>
                         ) : (
-                            <div style={{ overflowX: 'auto', borderRadius: '4px', border: '1px solid #e2e8f0' }}>
+                            <div className="resp-table-wrap" style={{ overflowX: 'auto', borderRadius: '4px', border: '1px solid var(--n-border)', WebkitOverflowScrolling: 'touch' }}>
                                 <table style={{ width: '100%', textAlign: 'left', borderCollapse: 'collapse' }}>
-                                    <thead style={{ backgroundColor: '#f8fafc' }}>
+                                    <thead style={{ backgroundColor: 'var(--n-soft)' }}>
                                         <tr>
                                             <th style={{ padding: '12px 16px', fontSize: '10px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.05em', borderBottom: '1px solid #e2e8f0', width: '50px' }}>
                                                 #
@@ -818,7 +905,7 @@ function ResponsesContent() {
                                             </th>
                                         </tr>
                                     </thead>
-                                    <tbody className="divide-y divide-slate-100">
+                                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                                         {filteredResponses.map((item, idx) => {
                                             const dateVal = item.created_at || item.submitted_at;
                                             const dateStr = dateVal ? new Date(dateVal).toLocaleString('id-ID', {
@@ -830,7 +917,7 @@ function ResponsesContent() {
                                                     <td style={{ padding: '12px 16px', fontWeight: 800, color: '#64748b' }}>
                                                         {idx + 1}
                                                     </td>
-                                                    <td style={{ padding: '12px 16px', color: '#334155', fontWeight: 600 }}>
+                                                    <td style={{ padding: '12px 16px', color: 'var(--n-text)', fontWeight: 600, whiteSpace: 'nowrap' }}>
                                                         {dateStr}
                                                     </td>
                                                     {hasScoring && (
@@ -847,7 +934,7 @@ function ResponsesContent() {
                                                         const val = item.data?.[f.label];
                                                         let displayVal = '-';
                                                         if (val !== undefined && val !== null && val !== '') {
-                                                            displayVal = formDisplayValue(val);
+                                                            displayVal = answerText(f, val);
                                                         }
                                                         return (
                                                             <td key={f.id || fIdx} style={{ padding: '12px 16px', color: 'var(--n-text)', fontWeight: 500 }} className="max-w-xs truncate">
@@ -858,6 +945,7 @@ function ResponsesContent() {
                                                     <td style={{ padding: '12px 16px', textAlign: 'right' }} className="print:hidden">
                                                         <div style={{ display: 'flex', gap: '6px', justifyContent: 'flex-end' }}>
                                                             <button
+                                                                type="button"
                                                                 onClick={() => setSelectedResponse(item)}
                                                                 style={{
                                                                     borderRadius: '4px',
@@ -876,6 +964,8 @@ function ResponsesContent() {
                                                             </button>
                                                             {canManage && (
                                                                 <button
+                                                                    type="button"
+                                                                    aria-label="Hapus Tanggapan Responden"
                                                                     onClick={() => handleDeleteResponse(item)}
                                                                     style={{
                                                                         borderRadius: '4px',
@@ -919,23 +1009,29 @@ function ResponsesContent() {
 
             {/* ── MODAL DETAIL RESPONDEN INDIVIDUAL ── */}
             {selectedResponse && mounted && createPortal(
-                <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50" style={{ padding: '20px' }}>
-                    <div className="bg-white dark:bg-slate-900 rounded-xl shadow-2xl border border-slate-200 dark:border-slate-700/50 overflow-hidden animate-in fade-in zoom-in-95 duration-150 flex flex-col" style={{ width: '700px', maxWidth: '100%' }}>
+                <div
+                    className="resp-modal-overlay fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50"
+                    style={{ padding: '20px' }}
+                    onClick={(e) => { if (e.target === e.currentTarget) setSelectedResponse(null); }}
+                >
+                    <div role="dialog" aria-modal="true" aria-label="Detail Tanggapan Responden" className="resp-modal bg-white dark:bg-slate-900 rounded-xl shadow-2xl border border-slate-200 dark:border-slate-700/50 overflow-hidden animate-in fade-in zoom-in-95 duration-150 flex flex-col" style={{ width: '700px', maxWidth: '100%' }}>
                         
                         {/* HEADER */}
-                        <div className="bg-[#3083FF] text-white flex items-center justify-between border-b border-[#002878]" style={{ padding: '14px 24px' }}>
-                            <div className="flex items-center" style={{ gap: '14px' }}>
+                        <div className="resp-modal-head bg-[#3083FF] text-white flex items-center justify-between gap-3 border-b border-[#002878]" style={{ padding: '14px 24px' }}>
+                            <div className="flex items-center min-w-0" style={{ gap: '14px' }}>
                                 <i className="bi bi-person-lines-fill text-blue-200" style={{ fontSize: '24px' }} />
                                 <div>
                                     <h3 className="font-black m-0 text-white leading-none tracking-wide" style={{ fontSize: '17px' }}>Detail Tanggapan Responden</h3>
                                     <p className="text-blue-200 m-0 font-medium tracking-wide" style={{ fontSize: '12px', marginTop: '4px' }}>
-                                        Waktu Submit: {selectedResponse.created_at ? new Date(selectedResponse.created_at).toLocaleString('id-ID') : '-'}
+                                        Waktu Submit: {(selectedResponse.created_at || selectedResponse.submitted_at) ? new Date(selectedResponse.created_at || selectedResponse.submitted_at).toLocaleString('id-ID') : '-'}
                                     </p>
                                 </div>
                             </div>
                             <button
+                                type="button"
+                                aria-label="Tutup"
                                 onClick={() => setSelectedResponse(null)}
-                                className="text-blue-200 hover:text-white transition-colors cursor-pointer"
+                                className="text-blue-200 hover:text-white transition-colors cursor-pointer shrink-0"
                                 style={{ padding: '8px', background: 'none', border: 'none' }}
                             >
                                 <i className="bi bi-x-lg" style={{ fontSize: '20px' }} />
@@ -943,7 +1039,7 @@ function ResponsesContent() {
                         </div>
 
                         {/* BODY */}
-                        <div className="bg-white dark:bg-slate-900" style={{ padding: '24px 32px', maxHeight: '65vh', overflowY: 'auto' }}>
+                        <div className="resp-modal-body bg-white dark:bg-slate-900" style={{ padding: '24px 32px', maxHeight: '65vh', overflowY: 'auto' }}>
                             {hasScoring && categoryScoreKeys.length > 0 && (
                                                                 <div className="mb-4 bg-blue-50/50 dark:bg-blue-900/20 p-4 rounded-xl border border-blue-100 dark:border-blue-800/50 flex gap-4 flex-wrap">
                                                                     <div className="flex-1 min-w-[120px]">
@@ -962,7 +1058,7 @@ function ResponsesContent() {
                                 const val = selectedResponse.data?.[f.label];
                                 let displayVal = 'Tidak Diisi';
                                 if (val !== undefined && val !== null && val !== '') {
-                                    displayVal = formDisplayValue(val);
+                                    displayVal = answerText(f, val);
                                 }
                                 return (
                                     <div key={f.id || idx} style={{ marginBottom: '16px' }} className="last:mb-0">
@@ -970,7 +1066,7 @@ function ResponsesContent() {
                                             {f.label}
                                         </label>
                                         <div className="bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/50 shadow-sm" style={{ padding: '10px 14px', borderRadius: '8px' }}>
-                                            <p className="font-bold text-slate-800 whitespace-pre-wrap m-0 leading-relaxed" style={{ fontSize: '14px' }}>
+                                            <p className="font-bold text-slate-800 dark:text-slate-100 whitespace-pre-wrap break-words m-0 leading-relaxed" style={{ fontSize: '14px' }}>
                                                 {displayVal}
                                             </p>
                                         </div>
@@ -980,9 +1076,10 @@ function ResponsesContent() {
                         </div>
 
                         {/* FOOTER */}
-                        <div className="bg-slate-50 dark:bg-slate-800/50 border-t border-slate-200 dark:border-slate-700/50 flex justify-end" style={{ padding: '16px 32px', gap: '10px' }}>
+                        <div className="resp-modal-foot bg-slate-50 dark:bg-slate-800/50 border-t border-slate-200 dark:border-slate-700/50 flex justify-end" style={{ padding: '16px 32px', gap: '10px' }}>
                             {canManage && (
                                 <button
+                                    type="button"
                                     onClick={() => handleDeleteResponse(selectedResponse)}
                                     className="bg-white dark:bg-slate-900 border border-red-200 dark:border-red-900/50 text-red-600 font-bold transition-colors shadow-sm hover:bg-red-50 dark:hover:bg-red-900/30 cursor-pointer"
                                     style={{ fontSize: '14px', padding: '10px 24px', borderRadius: '6px' }}
@@ -992,8 +1089,9 @@ function ResponsesContent() {
                                 </button>
                             )}
                             <button
+                                type="button"
                                 onClick={() => setSelectedResponse(null)}
-                                className="bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 dark:border-slate-700 text-slate-700 dark:text-slate-300 font-bold transition-colors shadow-sm hover:bg-slate-100 dark:hover:bg-slate-800 dark:hover:bg-slate-800 hover:text-[#3083FF] dark:text-blue-400 dark:hover:text-blue-400 cursor-pointer"
+                                className="bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 font-bold transition-colors shadow-sm hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-[#3083FF] dark:hover:text-blue-400 cursor-pointer"
                                 style={{ fontSize: '14px', padding: '10px 24px', borderRadius: '6px' }}
                             >
                                 Tutup

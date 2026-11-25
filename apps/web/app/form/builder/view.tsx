@@ -125,24 +125,25 @@ function BuilderContent() {
     const request = ++loadVersion.current;
     setLoading(true);
     fetch(`/api/forms/${encodeURIComponent(formId)}/manage`)
-      .then((r) => r.json())
+      .then(async (r) => {
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(data.error || (r.status === 403 ? 'Anda tidak memiliki akses ke formulir ini.' : 'Form tidak ditemukan'));
+        return data;
+      })
       .then((data) => {
         if (request !== loadVersion.current) return;
-        if (!data.can_manage || !data.form) throw new Error('Akses ditolak');
+        if (!data.form) throw new Error('Form tidak ditemukan');
+        if (!data.can_manage) throw new Error('Anda tidak memiliki akses ke formulir ini.');
         setVersion(data.form.updated_at ?? null);
-        if (!data.can_manage) {
-            Swal.fire('Ditolak', 'Anda tidak memiliki akses ke formulir ini.', 'error');
-            router.push('/form');
-            return;
-        }
         setTitle(data.form.title ?? '');
         setIsPublic(Boolean(data.form.is_public));
         const schema: FormSchema = data.form.schema ?? { display: 'form', fields: [] };
         setDescription(schema.description ?? '');
         setFields(schema.fields ?? []);
       })
-      .catch(() => {
-        Swal.fire('Error', 'Form tidak ditemukan', 'error');
+      .catch((err) => {
+        if (request !== loadVersion.current) return;
+        Swal.fire('Gagal Memuat', err?.message || 'Form tidak ditemukan', 'error');
         router.push('/form');
       })
       .finally(() => { if (request === loadVersion.current) setLoading(false); });
@@ -165,7 +166,21 @@ function BuilderContent() {
 
   // ── Delete field ──
   const handleDelete = useCallback((id: string) => {
-    setFields((prev) => prev.filter((f) => f.id !== id));
+    // Bersihkan juga kondisi & excludeChosenFrom yang menunjuk field ini. Tanpa itu
+    // field lain dengan kondisi "equals" ke field yang sudah dihapus tidak akan
+    // pernah tampil lagi bagi responden.
+    setFields((prev) => prev.filter((f) => f.id !== id).map((f) => {
+      const conditions = f.conditions?.filter((c) => c.targetFieldId !== id);
+      const exclude = f.excludeChosenFrom?.filter((src) => src !== id);
+      const condChanged = (conditions?.length ?? 0) !== (f.conditions?.length ?? 0);
+      const exclChanged = (exclude?.length ?? 0) !== (f.excludeChosenFrom?.length ?? 0);
+      if (!condChanged && !exclChanged) return f;
+      return {
+        ...f,
+        conditions: conditions && conditions.length > 0 ? conditions : undefined,
+        excludeChosenFrom: exclude && exclude.length > 0 ? exclude : undefined,
+      };
+    }));
     setSelectedId((prev) => (prev === id ? null : prev));
   }, []);
 
@@ -174,7 +189,15 @@ function BuilderContent() {
     setFields((prev) => {
       const idx = prev.findIndex((f) => f.id === id);
       if (idx === -1) return prev;
-      const copy: FormField = { ...prev[idx], id: uid(), label: prev[idx].label + ' (Salinan)' };
+      const source = prev[idx];
+      const copy: FormField = {
+        ...source,
+        id: uid(),
+        label: source.label + ' (Salinan)',
+        options: source.options?.map((o) => ({ ...o })),
+        conditions: source.conditions?.map((c) => ({ ...c })),
+        excludeChosenFrom: source.excludeChosenFrom ? [...source.excludeChosenFrom] : undefined,
+      };
       const next = [...prev];
       next.splice(idx + 1, 0, copy);
       return next;
@@ -262,7 +285,7 @@ function BuilderContent() {
         });
         router.push('/form');
       } else {
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
         Swal.fire('Gagal', data.error || 'Terjadi kesalahan saat menyimpan', 'error');
       }
     } catch {
@@ -276,8 +299,11 @@ function BuilderContent() {
 
 
   // ── Preview Pane ──
-  const PreviewPane = () => (
-    <div className="w-full bg-slate-50 dark:bg-black border border-slate-200 dark:border-blue-600/80 py-12 px-4 sm:px-6 shadow-inner overflow-y-auto flex flex-col items-center justify-start" style={{ borderRadius: '6px', maxHeight: 'calc(100vh - 200px)', marginTop: '14px' }}>
+  // Fungsi render biasa, BUKAN komponen (<PreviewPane />): komponen yang didefinisikan
+  // di dalam render menjadi tipe baru di setiap render, sehingga tiap ketikan di
+  // pratinjau me-remount seluruh panel dan kolom isian kehilangan fokus.
+  const renderPreviewPane = () => (
+    <div className="builder-preview-pane w-full bg-slate-50 dark:bg-black border border-slate-200 dark:border-blue-600/80 py-12 px-4 sm:px-6 shadow-inner overflow-y-auto flex flex-col items-center justify-start" style={{ borderRadius: '6px', maxHeight: 'calc(100vh - 200px)', marginTop: '14px' }}>
       <div className="max-w-3xl mx-auto w-full" style={{ marginTop: '16px' }}>
         <div
             style={{
@@ -286,7 +312,7 @@ function BuilderContent() {
                 boxShadow: '0 2px 8px rgba(0,0,0,0.06)',
                 marginBottom: '16px',
             }}
-            className="form-header-card relative overflow-hidden text-center"
+            className="builder-preview-card form-header-card relative overflow-hidden text-center"
         >
             <div className="relative z-10 flex flex-col items-center text-center">
                 <h2 className="form-header-title" style={{ fontSize: '24px', fontWeight: 800, letterSpacing: '-0.02em', margin: '0 0 6px 0' }}>
@@ -315,7 +341,7 @@ function BuilderContent() {
         </div>
 
         <div 
-            className="bg-white dark:bg-black border-slate-300 dark:border-blue-600/80"
+            className="builder-preview-card bg-white dark:bg-black border-slate-300 dark:border-blue-600/80"
             style={{ 
                 borderRadius: '8px', 
                 padding: '32px 36px', 
@@ -500,7 +526,7 @@ function BuilderContent() {
         </div>
 
         {/* ══ MOBILE Top Bar Card ══ */}
-        <div className="mobile-only-block bg-white dark:bg-black border-slate-200 dark:border-blue-600/80 shadow-sm" style={{ borderRadius: '8px', borderStyle: 'solid', borderWidth: '1px', overflow: 'hidden' }}>
+        <div className="builder-mobile-bar mobile-only-block bg-white dark:bg-black border-slate-200 dark:border-blue-600/80 shadow-sm" style={{ borderRadius: '8px', borderStyle: 'solid', borderWidth: '1px', overflow: 'hidden' }}>
           <div style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
             {/* Row 1: Judul */}
             <div>
@@ -591,7 +617,7 @@ function BuilderContent() {
 
         {/* ── Main Builder Area ── */}
         {previewMode ? (
-          <PreviewPane />
+          renderPreviewPane()
         ) : (
           <DndContext
             sensors={sensors}
@@ -611,14 +637,16 @@ function BuilderContent() {
               {showMobilePalette && createPortal(
                 <div className="mobile-only-overlay fixed inset-0 z-[9999]" onClick={event => { if (event.target === event.currentTarget) setShowMobilePalette(false); }} style={{ backgroundColor: 'rgba(15, 23, 42, 0.5)', backdropFilter: 'blur(2px)', overscrollBehavior: 'contain' }}>
                   <div
-                    className="mobile-palette-sheet"
+                    className="mobile-palette-sheet bg-white dark:bg-slate-950 dark:border-t dark:border-blue-600/60"
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label="Tambah Komponen"
                     style={{
                       position: 'fixed',
                       bottom: 0,
                       left: 0,
                       right: 0,
                       maxHeight: '75vh',
-                      backgroundColor: '#ffffff',
                       borderRadius: '16px 16px 0 0',
                       boxShadow: '0 -4px 20px rgba(0,0,0,0.12)',
                       display: 'flex',
@@ -638,6 +666,7 @@ function BuilderContent() {
                         <button
                           type="button"
                           onClick={() => setShowMobilePalette(false)}
+                          aria-label="Tutup"
                           className="bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700"
                           style={{
                             width: '32px', height: '32px', borderRadius: '8px',
@@ -753,12 +782,21 @@ function BuilderContent() {
         }
         .desktop-flex-row { flex-direction: row; }
 
-        @media (max-width: 639px) {
+        /* ≤767px: tata letak bertumpuk + palette di bottom sheet. Sebelumnya 639px,
+           sehingga 640–767px memaksa palette, kanvas, dan panel berdampingan. */
+        @media (max-width: 767px) {
           .desktop-only-flex { display: none !important; }
           .desktop-only-block { display: none !important; }
           .mobile-only-block { display: block !important; }
           .mobile-only-overlay { display: block !important; }
           .desktop-flex-row { flex-direction: column !important; }
+          .builder-mobile-bar :global(input) { font-size: 16px !important; }
+          .builder-mobile-bar :global(button) { width: 100%; justify-content: center; }
+          :global(.builder-preview-pane) { padding: 12px 10px !important; max-height: none !important; }
+          :global(.builder-preview-pane > div) { margin-top: 0 !important; }
+          :global(.builder-preview-card) { padding: 20px 16px !important; }
+          :global(.builder-preview-card h2) { font-size: 19px !important; }
+          :global(.builder-preview-card input), :global(.builder-preview-card select), :global(.builder-preview-card textarea) { font-size: 16px !important; }
         }
       `}</style>
     </div>
@@ -1011,7 +1049,7 @@ function PreviewField({
                         field.type === 'datetime' ? 'datetime-local' :
                         field.type
                     }
-                    value={value || ''}
+                    value={value ?? ''}
                     onChange={(e) => onChange(e.target.value)}
                     placeholder={field.placeholder}
                     min={field.min as any}

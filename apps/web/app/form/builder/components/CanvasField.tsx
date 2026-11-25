@@ -393,7 +393,7 @@ export function CanvasField({
   // kanvas dengan puluhan field tidak didominasi tombol. Di layar sentuh (<640px)
   // tidak ada hover, jadi di sana kontrol tetap tampil.
   const toolsClass = `flex items-center transition-opacity duration-150 ${
-    isSelected ? 'opacity-100' : 'opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100'
+    isSelected ? 'opacity-100' : 'opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100'
   }`;
 
   const tools = (
@@ -484,7 +484,16 @@ export function CanvasField({
              Tailwind (@layer utilities) sehingga p-[...] tidak pernah berlaku. */
           .cf-band { padding: 8px 12px 8px 6px; }
           .cf-reserve { padding-right: 0; }
-          @media (min-width: 640px) {
+          /* HP: kontrol selalu tampil di pojok kanan atas — sisakan ruang di baris
+             pertama lewat float supaya judul/teks tidak tertimpa tombol. */
+          .cf-reserve::before {
+            content: '';
+            float: right;
+            width: 118px;
+            height: 26px;
+          }
+          @media (min-width: 768px) {
+            .cf-reserve::before { display: none; }
             .cf-band { padding: 10px 14px 10px 8px; }
             .cf-reserve { padding-right: 128px; }
           }
@@ -493,7 +502,7 @@ export function CanvasField({
           .canvas-field-third { width: calc(33.333% - 13.33px); flex: 0 0 calc(33.333% - 13.33px); }
           .canvas-field-full { width: 100%; flex: 0 0 100%; }
 
-          @media (max-width: 639px) {
+          @media (max-width: 767px) {
             .canvas-field-half, .canvas-field-third, .canvas-field-full {
               width: 100% !important;
               flex: 0 0 100% !important;
@@ -594,16 +603,18 @@ export function CanvasField({
         /* Spacer mengambang setinggi tombol kontrol saja: baris label yang
            bertabrakan dengan tombol menghindar, baris berikutnya memakai
            lebar penuh kartu. */
-        .cf-tools-space { display: none; }
-        @media (min-width: 640px) {
+        /* Kontrol selalu tampil di HP, jadi spacer juga aktif di sana — sebelumnya
+           disembunyikan <640px sehingga tombol menimpa awal label pertanyaan. */
+        .cf-tools-space {
+          display: block;
+          float: right;
+          width: 108px;
+          height: 26px;
+        }
+        @media (min-width: 768px) {
           .cf-card { padding: 20px 24px; }
           .cf-row { gap: 14px; }
-          .cf-tools-space {
-            display: block;
-            float: right;
-            width: 128px;
-            height: 26px;
-          }
+          .cf-tools-space { width: 128px; }
         }
 
         .canvas-field-half { width: calc(50% - 10px); flex: 0 0 calc(50% - 10px); }
@@ -627,10 +638,16 @@ export function CanvasField({
           width: 70px !important;
         }
 
-        @media (max-width: 639px) {
+        @media (max-width: 767px) {
           .canvas-field-half, .canvas-field-third, .canvas-field-full {
             width: 100% !important;
             flex: 0 0 100% !important;
+          }
+          /* Di HP semua lebar jadi penuh — spacer kontrol tetap dibutuhkan */
+          .canvas-field-third .cf-tools-space,
+          .canvas-field-half .cf-tools-space {
+            display: block !important;
+            width: 108px !important;
           }
         }
       `}</style>

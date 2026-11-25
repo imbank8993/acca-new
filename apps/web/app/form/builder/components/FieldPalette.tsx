@@ -85,10 +85,10 @@ function PaletteItem({ type, onAddField }: PaletteItemProps) {
 
 export function FieldPalette({ onAddField }: { onAddField: (type: FieldType) => void }) {
   return (
-    // sm:h-full — kolomnya ikut setinggi kanvas supaya kartu sticky di dalamnya
-    // punya jarak tempuh. Di bawah 640px palette dirender di bottom sheet, jadi
+    // md:h-full — kolomnya ikut setinggi kanvas supaya kartu sticky di dalamnya
+    // punya jarak tempuh. Di bawah 768px palette dirender di bottom sheet, jadi
     // aturan tinggi/sticky sengaja dibatasi ke breakpoint desktop saja.
-    <div className="w-full lg:w-[260px] shrink-0 sm:h-full">
+    <div className="w-full lg:w-[260px] shrink-0 md:h-full">
       <div
         style={{
           borderRadius: '6px',
@@ -97,7 +97,7 @@ export function FieldPalette({ onAddField }: { onAddField: (type: FieldType) => 
           overflow: 'hidden',
           boxShadow: '0 1px 3px rgba(0,0,0,0.04)'
         }}
-        className="bg-white dark:bg-black border-slate-300 dark:border-blue-600/80 sm:sticky sm:top-4 sm:flex sm:flex-col sm:max-h-[calc(100dvh-110px)]"
+        className="bg-white dark:bg-black border-slate-300 dark:border-blue-600/80 md:sticky md:top-4 md:flex md:flex-col md:max-h-[calc(100dvh-110px)]"
       >
         {/* Header Biru-Magenta Eksak */}
         <div
@@ -118,7 +118,7 @@ export function FieldPalette({ onAddField }: { onAddField: (type: FieldType) => 
         </div>
 
         {/* Groups dengan Hirarki Visual yang Presisi & Seimbang */}
-        <div style={{ padding: '14px 14px', display: 'flex', flexDirection: 'column', gap: '16px' }} className="overflow-y-auto sm:flex-1 sm:min-h-0">
+        <div style={{ padding: '14px 14px', display: 'flex', flexDirection: 'column', gap: '16px' }} className="overflow-y-auto md:flex-1 md:min-h-0">
           {FIELD_GROUPS.map((group) => (
             <div key={group.label}>
               {/* Level 1 Group Divider */}

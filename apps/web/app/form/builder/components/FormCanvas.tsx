@@ -183,13 +183,13 @@ export function FormCanvas({
            punya reset '* { padding: 0 }' tanpa @layer yang selalu mengalahkan
            @layer utilities, sehingga p-[16px]/sm:p-[32px] tidak pernah berlaku. */
         .canvas-shell { padding: 14px; }
-        @media (min-width: 640px) {
+        @media (min-width: 768px) {
           .canvas-shell { padding: 28px; }
         }
 
         .mobile-add-btn-empty { display: none; }
         .mobile-add-btn-full { display: none; }
-        @media (max-width: 639px) {
+        @media (max-width: 767px) {
           .mobile-add-btn-empty { display: inline-flex !important; }
           .mobile-add-btn-full { display: flex !important; }
         }

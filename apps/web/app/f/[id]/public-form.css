@@ -144,17 +144,66 @@
 .public-form-embedded { min-height: 0; background: transparent; }
 .public-form-embedded .public-form-layout { padding-top: 16px; }
 
-@media (max-width: 639px) {
+.public-form-file { cursor: pointer; }
+.public-form-file::file-selector-button {
+    margin-right: 12px;
+    padding: 6px 12px;
+    border: 0;
+    border-radius: 7px;
+    background: #eff6ff;
+    color: #2563eb;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+}
+.dark .public-form-file::file-selector-button { background: rgba(48, 131, 255, 0.16); color: #93c5fd; }
+.public-form-upload-note { display: inline-flex; align-items: center; gap: 6px; }
+
+@media (max-width: 767px) {
     .public-form-header { padding: 10px 16px; }
     .public-form-brand { gap: 10px; }
     .public-form-brand img { height: 16px; }
-    .public-form-brand span { padding-left: 10px; font-size: 11px; }
-    .public-form-layout { padding: 24px 14px 16px; }
-    .public-form-hero { padding: 22px 20px; margin-bottom: 16px; border-radius: 16px; }
-    .public-form-card { padding: 24px 20px; border-radius: 16px; }
+    .public-form-brand span { padding-left: 10px; font-size: 11px; white-space: nowrap; }
+    .public-form-layout { padding: 20px 12px 16px; }
+    .public-form-hero { padding: 20px 18px; margin-bottom: 14px; border-radius: 14px; }
+    .public-form-hero h1 { font-size: 19px; line-height: 1.35; }
+    .public-form-hero p { font-size: 13px; line-height: 1.6; }
+    .public-form-eyebrow { font-size: 11px; margin-bottom: 8px; }
+    .public-form-card { padding: 20px 16px; border-radius: 14px; }
+    /* 16px mencegah iOS memperbesar halaman saat kolom difokuskan */
     .public-form-card :is(input, select, textarea) { font-size: 16px !important; }
-    .public-form-fields { row-gap: 24px; }
-    .public-form-actions { flex-wrap: wrap; gap: 12px; margin-top: 28px; padding-top: 20px; }
+    .public-form-card :is(input:not([type="radio"]):not([type="checkbox"]):not([type="range"]):not([type="file"]), select) { height: 46px !important; }
+    /* Kolom tanggal/jam di iOS menyusut ke lebar isinya tanpa ini */
+    .public-form-card :is(input[type="date"], input[type="time"], input[type="datetime-local"]) { -webkit-appearance: none; appearance: none; min-width: 0; text-align: left; }
+    .public-form-fields { row-gap: 22px; }
+    .public-form-stepper { padding: 12px 14px !important; margin-bottom: 20px !important; }
+
+    /* Opsi radio/checkbox menjadi baris yang mudah diketuk (≥44px) */
+    .public-form-options { padding-left: 0 !important; }
+    .public-form-options > :not(:first-child) { margin-top: 8px !important; }
+    .public-form-option {
+        min-height: 46px;
+        padding: 10px 14px;
+        border: 1px solid var(--pf-border);
+        border-radius: 10px;
+        background: var(--pf-surface);
+        transition: border-color 0.15s, background-color 0.15s;
+    }
+    .public-form-option.is-selected { border-color: #3083ff; background: rgba(48, 131, 255, 0.06); }
+    .dark .public-form-option.is-selected { background: rgba(48, 131, 255, 0.14); }
+    .public-form-option > span:last-child { font-size: 14px !important; line-height: 1.45; }
+
+    .public-form-file { padding: 8px !important; }
+    .public-form-file::file-selector-button { padding: 8px 12px; }
+
+    /* Tombol navigasi: penuh selebar kartu, "Kirim/Selanjutnya" di atas "Kembali" */
+    .public-form-actions { flex-wrap: wrap; flex-direction: column-reverse; align-items: stretch !important; gap: 10px; margin-top: 24px; padding-top: 18px; }
     .public-form-actions > div:empty { display: none; }
-    .public-form-actions button { flex: 1 1 auto; padding: 0 20px !important; }
+    .public-form-actions button { width: 100%; margin-left: 0 !important; height: 48px !important; padding: 0 16px !important; font-size: 14px !important; }
+    .public-form-upload-note { order: 10; justify-content: center; }
+
+    .public-form-status-card { padding: 32px 22px 36px !important; }
+    .public-form-status-card h2 { font-size: 20px !important; }
+    .public-form-status-card > div:first-child { margin-bottom: 20px !important; width: 64px !important; height: 64px !important; font-size: 28px !important; }
+    .public-form-msg-card { padding: 32px 20px !important; }
 }

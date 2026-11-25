@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import Swal from 'sweetalert2';
@@ -9,7 +9,6 @@ import { Spinner } from '@/components/ui/Spinner';
 import { Button } from '@/components/ui/Button';
 import { ActionButton, ActionGroup } from '@/components/ui/ActionButtons';
 import './form.css';
-import { useRef } from 'react';
 
 export default function FormDashboard() {
     const { user } = useDashboardUser();
@@ -26,10 +25,18 @@ export default function FormDashboard() {
     const [searchQuery, setSearchQuery] = useState('');
     const [toggleLoading, setToggleLoading] = useState<Record<string, boolean>>({});
     const [settingsOpenId, setSettingsOpenId] = useState<string | null>(null);
+    const [loadError, setLoadError] = useState<string | null>(null);
 
     useEffect(() => {
         fetchForms();
     }, []);
+
+    useEffect(() => {
+        if (!settingsOpenId) return;
+        const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setSettingsOpenId(null); };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, [settingsOpenId]);
 
     const fetchForms = async () => {
         const version = ++fetchVersion.current;
@@ -45,10 +52,14 @@ export default function FormDashboard() {
                 if (rows.length >= 10000) throw new Error('Daftar terlalu besar. Gunakan API berhalaman untuk pengelolaan lebih lanjut.');
             }
             setForms(rows);
-        } catch (error) {
+            setLoadError(null);
+        } catch (error: any) {
+            if (version !== fetchVersion.current) return;
             console.error('Error fetching forms:', error);
+            // Tanpa ini kegagalan jaringan tampil sebagai "Belum ada form yang dibuat"
+            setLoadError(error?.message || 'Gagal memuat daftar form.');
         } finally {
-            setLoading(false);
+            if (version === fetchVersion.current) setLoading(false);
         }
     };
 
@@ -80,7 +91,8 @@ export default function FormDashboard() {
                     });
                     fetchForms();
                 } else {
-                    Swal.fire('Gagal', 'Terjadi kesalahan saat menghapus.', 'error');
+                    const data = await res.json().catch(() => ({}));
+                    Swal.fire('Gagal', data.error || 'Terjadi kesalahan saat menghapus.', 'error');
                 }
             } catch {
                 Swal.fire('Gagal', 'Terjadi kesalahan server.', 'error');
@@ -89,16 +101,11 @@ export default function FormDashboard() {
     };
 
     const handleCopyLink = async (item: any) => {
-        let slug = item.schema?.slug;
-        if (!slug) {
-            slug = (item.title || 'form').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)+/g, '');
-            // Save slug back if not exists
-            persistFormPatch(item.id, { schema: { slug } });
-            // Optimistic update
-            setForms(prev => prev.map(f => f.id === item.id ? { ...f, schema: { ...(f.schema || {}), slug } } : f));
-        }
-
-        const link = `${window.location.origin}/f/${slug}`;
+        // Form tanpa slug memakai ID-nya. Dulu slug dibuat dari judul lalu disimpan
+        // diam-diam: dua form berjudul sama jadi berbagi slug, dan judul non-Latin
+        // menghasilkan slug kosong sehingga link menjadi "/f/".
+        const slug = item.schema?.slug || item.id;
+        const link = `${window.location.origin}/f/${encodeURIComponent(slug)}`;
         try {
             await navigator.clipboard.writeText(link);
             Swal.fire({
@@ -268,6 +275,10 @@ export default function FormDashboard() {
                 )}
             </div>
             <button
+                type="button"
+                role="switch"
+                aria-checked={on}
+                aria-label={title}
                 disabled={disabled || loading}
                 onClick={onClick}
                 style={{ background: 'transparent', border: 'none', padding: 0, flexShrink: 0, cursor: disabled || loading ? 'not-allowed' : 'pointer', opacity: loading ? 0.6 : 1 }}
@@ -306,13 +317,18 @@ export default function FormDashboard() {
         return createPortal(
             <div
                 onClick={onClose}
+                className="form-settings-overlay"
                 style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,.62)', backdropFilter: 'blur(6px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999, padding: '16px' }}
             >
                 <div
                     onClick={(e) => e.stopPropagation()}
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label="Pengaturan Formulir"
+                    className="form-settings-modal"
                     style={{ backgroundColor: 'var(--n-card)', borderRadius: '14px', maxWidth: '480px', width: '100%', maxHeight: '88vh', overflowY: 'auto', boxShadow: '0 20px 60px rgba(0,0,0,0.25)', border: '1px solid var(--n-border)' }}
                 >
-                    <div style={{ padding: '20px 24px', borderBottom: '1px solid var(--n-border)', display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '12px' }}>
+                    <div className="form-settings-pad" style={{ padding: '20px 24px', borderBottom: '1px solid var(--n-border)', display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '12px' }}>
                         <div style={{ minWidth: 0 }}>
                             <h3 style={{ fontSize: '15px', fontWeight: 800, color: 'var(--n-text)', margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
                                 <i className="bi bi-gear-fill" style={{ color: 'var(--n-primary)' }} />
@@ -329,7 +345,7 @@ export default function FormDashboard() {
                         </button>
                     </div>
 
-                    <div style={{ padding: '4px 24px 0' }}>
+                    <div className="form-settings-pad" style={{ padding: '4px 24px 0' }}>
                         <SettingRow
                             icon={isAccessible ? 'globe' : 'lock-fill'}
                             iconColor={isAccessible ? '#10b981' : '#ef4444'}
@@ -384,7 +400,7 @@ export default function FormDashboard() {
                         />
                     </div>
 
-                    <div style={{ padding: '16px 24px 20px' }}>
+                    <div className="form-settings-pad form-settings-foot" style={{ padding: '16px 24px 20px' }}>
                         <button
                             onClick={onClose}
                             style={{ width: '100%', height: '40px', borderRadius: '8px', border: 'none', background: 'var(--n-primary)', color: '#fff', fontWeight: 800, fontSize: '12.5px', cursor: 'pointer' }}
@@ -412,7 +428,7 @@ export default function FormDashboard() {
                         borderStyle: 'solid',
                         boxShadow: '0 1px 3px rgba(0,0,0,0.04)' 
                     }}
-                    className="bg-white dark:bg-black border-slate-300 dark:border-blue-600/80"
+                    className="form-list-card bg-white dark:bg-black border-slate-300 dark:border-blue-600/80"
                 >
                     {/* Header Seksi Daftar Form */}
                     <div className="border-b border-dashed border-slate-200 dark:border-blue-500/50 flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 mb-5">
@@ -460,11 +476,28 @@ export default function FormDashboard() {
                             <div className="py-12 flex flex-col items-center justify-center">
                                 <Spinner variant="buble" size={36} />
                             </div>
+                        ) : loadError && forms.length === 0 ? (
+                            <div className="text-slate-400 dark:text-slate-500" style={{ padding: '56px 24px', textAlign: 'center' }}>
+                                <i className="bi bi-wifi-off text-4xl block mb-2 opacity-40"></i>
+                                <p className="text-slate-600 dark:text-slate-300" style={{ fontSize: '13px', fontWeight: 700 }}>Daftar form gagal dimuat.</p>
+                                <p className="text-slate-400 dark:text-slate-500" style={{ fontSize: '11px', marginTop: '4px' }}>{loadError}</p>
+                                <button
+                                    type="button"
+                                    onClick={() => { setLoading(true); fetchForms(); }}
+                                    style={{ marginTop: '14px', height: '38px', padding: '0 18px', borderRadius: '8px', border: '1px solid var(--n-border)', background: 'var(--n-soft)', color: 'var(--n-text)', fontSize: '12px', fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+                                >
+                                    <i className="bi bi-arrow-clockwise" /> Coba Lagi
+                                </button>
+                            </div>
                         ) : forms.length === 0 ? (
-                            <div className="text-slate-400 dark:text-slate-500" style={{ padding: '64px', textAlign: 'center' }}>
+                            <div className="text-slate-400 dark:text-slate-500" style={{ padding: '56px 24px', textAlign: 'center' }}>
                                 <i className="bi bi-inbox text-4xl block mb-2 opacity-40"></i>
-                                <p className="text-slate-500 dark:text-slate-400" style={{ fontSize: '13px', fontWeight: 600 }}>Belum ada form yang dibuat.</p>
-                                <p className="text-slate-400 dark:text-slate-500" style={{ fontSize: '11px', marginTop: '4px' }}>Klik tombol &apos;Buat Form Baru&apos; di atas untuk membuat formulir pertama Anda.</p>
+                                <p className="text-slate-500 dark:text-slate-400" style={{ fontSize: '13px', fontWeight: 600 }}>
+                                    {canManage ? 'Belum ada form yang dibuat.' : 'Belum ada formulir yang tersedia untuk Anda.'}
+                                </p>
+                                {canManage && (
+                                    <p className="text-slate-400 dark:text-slate-500" style={{ fontSize: '11px', marginTop: '4px' }}>Klik tombol &apos;Buat Form Baru&apos; di atas untuk membuat formulir pertama Anda.</p>
+                                )}
                             </div>
                         ) : (
                             <div className="w-full">
@@ -577,13 +610,11 @@ export default function FormDashboard() {
                                                                     </Link>
 
                                                                     {/* Button Hapus */}
-                                                                    {(canManage || item.created_by === user?.id) && (
-                                                                        <ActionButton 
-                                                                            action="delete"
-                                                                            onClick={() => handleDelete(item.id)}
-                                                                            title="Hapus Form"
-                                                                        />
-                                                                    )}
+                                                                    <ActionButton
+                                                                        action="delete"
+                                                                        onClick={() => handleDelete(item.id)}
+                                                                        title="Hapus Form"
+                                                                    />
                                                                 </>
                                                             )}
                                                         </ActionGroup>
@@ -699,13 +730,14 @@ export default function FormDashboard() {
                                                         </div>
 
                                                         {/* Row 3: Action Buttons — ActionGroup */}
-                                                        <ActionGroup className="w-full justify-between">
+                                                        <ActionGroup className={`form-mobile-actions w-full ${canManage ? 'justify-between' : 'justify-start'}`}>
                                                             {/* Primary: Isi Form */}
                                                             <a href={`/f/${item.id}`} target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'none' }}>
-                                                                <ActionButton action="fill" iconOnly label="Isi" />
+                                                                {/* Tanpa hak kelola hanya ada tombol ini — tampilkan labelnya selebar kartu */}
+                                                                <ActionButton action="fill" iconOnly={canManage} label="Isi Formulir" title="Isi Formulir" />
                                                             </a>
 
-                                                            {(canManage || item.created_by === user?.id) && (
+                                                            {canManage && (
                                                                 <>
                                                                     <Link href={`/form/responses?id=${item.id}`} style={{ textDecoration: 'none' }}>
                                                                         <ActionButton action="chart" iconOnly label="Hasil" />
@@ -756,10 +788,13 @@ export default function FormDashboard() {
                 </div>
             </div>
 
-            <FormSettingsModal
-                item={forms.find(f => f.id === settingsOpenId) || null}
-                onClose={() => setSettingsOpenId(null)}
-            />
+            {/* Dipanggil sebagai fungsi, bukan <FormSettingsModal/>: komponen yang didefinisikan
+                di dalam render dianggap tipe baru tiap render sehingga modal di-remount
+                (scroll & fokus hilang) setiap kali sebuah toggle diklik. */}
+            {FormSettingsModal({
+                item: forms.find(f => f.id === settingsOpenId) || null,
+                onClose: () => setSettingsOpenId(null)
+            })}
         </div>
     );
 }

@@ -32,19 +32,27 @@ function OptionEditor({
   };
 
   const updateOption = (i: number, patch: Partial<FieldOption>) => {
-    const updated = options.map((o, idx) =>
-      idx === i ? { 
-        ...o, 
-        ...patch, 
-        value: patch.label !== undefined ? patch.label.toLowerCase().replace(/\s+/g, '_') : o.value 
-      } : o
-    );
+    const updated = options.map((o, idx) => {
+      if (idx !== i) return o;
+      if (patch.label === undefined) return { ...o, ...patch };
+      // Nilai diturunkan dari label. Dua opsi berlabel sama (atau label kosong) dulu
+      // menghasilkan value kembar/kosong: memilih satu radio ikut memilih yang lain,
+      // dan value '' bentrok dengan placeholder "-- Pilih --" pada dropdown.
+      let value = patch.label.trim().toLowerCase().replace(/\s+/g, '_') || `option_${i + 1}`;
+      const taken = new Set(options.filter((_, j) => j !== i).map((x) => x.value));
+      if (taken.has(value)) {
+        let n = 2;
+        while (taken.has(`${value}_${n}`)) n++;
+        value = `${value}_${n}`;
+      }
+      return { ...o, ...patch, value };
+    });
     onChange(updated);
   };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '12px' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(240px, 100%), 1fr))', gap: '12px' }}>
         {options.map((opt, i) => (
           <div 
             key={i} 
@@ -369,6 +377,7 @@ export function SettingsPanel({ field, allFields, onUpdate, onClose }: SettingsP
   // Render via React Portal langsung ke document.body agar menutupi Sidebar & Header secara utuh
   return createPortal(
     <div 
+      className="sp-overlay"
       style={{
         position: 'fixed',
         inset: 0,
@@ -384,6 +393,8 @@ export function SettingsPanel({ field, allFields, onUpdate, onClose }: SettingsP
     >
       <div 
         className="sp-modal"
+        role="dialog"
+        aria-modal="true"
         style={{
           width: '100%',
           maxWidth: '780px',
@@ -397,6 +408,7 @@ export function SettingsPanel({ field, allFields, onUpdate, onClose }: SettingsP
       >
         {/* Header Modal (Eksak Gradasi Biru-Magenta) */}
         <div 
+          className="sp-modal-head"
           style={{ 
             background: 'var(--banner-bg, var(--banner-bg, linear-gradient(135deg, var(--n-primary) 0%, #c2185b 100%)))',
             padding: '18px 28px',
@@ -468,7 +480,7 @@ export function SettingsPanel({ field, allFields, onUpdate, onClose }: SettingsP
           {/* ── SEKSI 1: UMUM ── */}
           <SectionDivider title="Pengaturan Umum" icon="bi-gear-fill" />
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '16px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(280px, 100%), 1fr))', gap: '16px' }}>
             <div style={{ gridColumn: '1 / -1' }}>
               <InputRow label="Label Field (Judul Pertanyaan)">
                 <input
@@ -554,7 +566,7 @@ export function SettingsPanel({ field, allFields, onUpdate, onClose }: SettingsP
           <SectionDivider title="Tata Letak & Tampilan" icon="bi-layout-split" />
 
           <InputRow label="Lebar Tampilan Kolom pada Form">
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '12px', paddingTop: '4px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(160px, 100%), 1fr))', gap: '12px', paddingTop: '4px' }}>
               {([['full', '1 Kolom'], ['half', '2 Kolom'], ['third', '3 Kolom']] as const).map(([val, lbl]) => (
                 <button
                   key={val}
@@ -721,7 +733,7 @@ export function SettingsPanel({ field, allFields, onUpdate, onClose }: SettingsP
               )}
 
               {['text', 'textarea'].includes(local.type) && (
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(220px, 100%), 1fr))', gap: '16px' }}>
                   <InputRow label="Min Karakter">
                     <input
                       type="number"
@@ -770,7 +782,7 @@ export function SettingsPanel({ field, allFields, onUpdate, onClose }: SettingsP
               )}
 
               {local.type === 'number' && (
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '16px' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(200px, 100%), 1fr))', gap: '16px' }}>
                   <InputRow label="Nilai Minimal">
                     <input
                       type="number"
@@ -791,7 +803,7 @@ export function SettingsPanel({ field, allFields, onUpdate, onClose }: SettingsP
               )}
 
               {local.type === 'slider' && (
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '12px' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(150px, 100%), 1fr))', gap: '12px' }}>
                   <InputRow label="Batas Minimal">
                     <input
                       type="number"
@@ -1134,7 +1146,7 @@ export function SettingsPanel({ field, allFields, onUpdate, onClose }: SettingsP
                         </button>
                       </div>
 
-                      <div style={{ padding: '16px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '12px' }}>
+                      <div style={{ padding: '16px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(180px, 100%), 1fr))', gap: '12px' }}>
                         <div>
                           <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: '#64748b', marginBottom: '4px' }}>
                             1. Target Field Pemicu:
@@ -1257,6 +1269,27 @@ export function SettingsPanel({ field, allFields, onUpdate, onClose }: SettingsP
         </div>
 
         <style jsx global>{`
+          /* HP (≤767px): modal jadi lembar penuh dari bawah, padding dirampingkan,
+             tombol footer dibagi rata. Inline style di atas memakai padding desktop. */
+          @media (max-width: 767px) {
+            .sp-overlay { padding: 0 !important; align-items: flex-end !important; }
+            .sp-modal {
+              max-height: 92dvh !important;
+              border-radius: 16px 16px 0 0 !important;
+              margin: 0 !important;
+            }
+            .sp-modal-head { padding: 14px 16px !important; }
+            .sp-modal-head h3 { font-size: 13.5px !important; line-height: 1.3; }
+            .sp-modal-head p { display: none; }
+            .sp-modal-body { padding: 18px 16px !important; }
+            .sp-modal-body input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+            .sp-modal-body select,
+            .sp-modal-body textarea { font-size: 16px !important; }
+            .sp-modal-footer {
+              padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px)) !important;
+            }
+            .sp-modal-footer button { flex: 1 1 0; justify-content: center; height: 44px !important; padding: 0 12px !important; }
+          }
           .sp-modal {
             background-color: #ffffff;
             border: 1px solid #cbd5e1;
