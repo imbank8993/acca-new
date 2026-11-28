@@ -485,7 +485,6 @@ function KirForm({
   const [roster, setRoster] = useState<Siswa[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const isMobile = useIsMobile();
 
   useEffect(() => {
     let alive = true;
@@ -645,149 +644,140 @@ function KirForm({
         </div>
       )}
 
-      <div className="kir-layout">
-        <aside className="kir-aside">
-          <section className="kir-card kir-section">
-            <h2 className="kir-h2">Data penilaian</h2>
-            <div className="kir-fields">
-              {jenisAktif.length > 1 && (
-                <ModalField label="Jenis penilaian">
-                  <select value={jenis.id} onChange={(e) => gantiJenis(e.target.value)} disabled={!!f.id}>
-                    {(f.id && !jenisAktif.some((j) => j.id === jenis.id) ? [jenis, ...jenisAktif] : jenisAktif).map((j) => (
-                      <option key={j.id} value={j.id}>{j.nama}</option>
-                    ))}
-                  </select>
-                </ModalField>
+      <div className="kir-kolom">
+        <section className="kir-card kir-section">
+          <h2 className="kir-h2">Data penilaian</h2>
+          <div className="kir-data-grid">
+            {jenisAktif.length > 1 && (
+              <ModalField label="Jenis penilaian">
+                <select value={jenis.id} onChange={(e) => gantiJenis(e.target.value)} disabled={!!f.id}>
+                  {(f.id && !jenisAktif.some((j) => j.id === jenis.id) ? [jenis, ...jenisAktif] : jenisAktif).map((j) => (
+                    <option key={j.id} value={j.id}>{j.nama}</option>
+                  ))}
+                </select>
+              </ModalField>
+            )}
+            <ModalField label="Siswa" required hint={`Maksimal ${MAKS_ANGGOTA} siswa`}>
+              <MultiSelectDropdown
+                options={siswaOpsi}
+                value={f.anggota.map((a) => a.nisn)}
+                onChange={pilihSiswa}
+                placeholder={roster ? 'Pilih siswa' : 'Memuat data siswa...'}
+                searchable
+                searchPlaceholder="Cari nama atau kelas"
+                maxSelected={MAKS_ANGGOTA}
+                showQuickActions={false}
+                disabled={!roster}
+              />
+              {f.anggota.length > 0 && (
+                <ul className="kir-terpilih">
+                  {f.anggota.map((a) => (
+                    <li key={a.nisn}>
+                      <span>{a.nama}</span>
+                      <span className="kir-muted">{a.kelas}</span>
+                      <button type="button" aria-label={`Hapus ${a.nama}`} onClick={() => pilihSiswa(f.anggota.filter((x) => x.nisn !== a.nisn).map((x) => x.nisn))}>
+                        <i className="bi bi-x-lg" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
               )}
-              <ModalField label="Siswa" required hint={`Maksimal ${MAKS_ANGGOTA} siswa`}>
-                <MultiSelectDropdown
-                  options={siswaOpsi}
-                  value={f.anggota.map((a) => a.nisn)}
-                  onChange={pilihSiswa}
-                  placeholder={roster ? 'Pilih siswa' : 'Memuat data siswa...'}
-                  searchable
-                  searchPlaceholder="Cari nama atau kelas"
-                  maxSelected={MAKS_ANGGOTA}
-                  showQuickActions={false}
-                  disabled={!roster}
-                />
-                {f.anggota.length > 0 && (
-                  <ul className="kir-terpilih">
-                    {f.anggota.map((a) => (
-                      <li key={a.nisn}>
-                        <span>{a.nama}</span>
-                        <span className="kir-muted">{a.kelas}</span>
-                        <button type="button" aria-label={`Hapus ${a.nama}`} onClick={() => pilihSiswa(f.anggota.filter((x) => x.nisn !== a.nisn).map((x) => x.nisn))}>
-                          <i className="bi bi-x-lg" />
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </ModalField>
-              <ModalField label="Penguji">
-                <input value={penguji} readOnly disabled />
-              </ModalField>
-              <ModalField label="Judul" required>
-                <textarea rows={3} maxLength={500} value={f.judul} onChange={(e) => set('judul', e.target.value)} />
-              </ModalField>
-              <ModalField label="Bidang penelitian">
-                <input maxLength={120} value={f.bidang} onChange={(e) => set('bidang', e.target.value)} />
-              </ModalField>
-              <div className="kir-fields-2">
-                <ModalField label="Pendekatan">
-                  <select value={f.pendekatan} onChange={(e) => set('pendekatan', e.target.value as KirPendekatan)}>
-                    {KIR_PENDEKATAN.map((p) => (
-                      <option key={p} value={p}>{p}</option>
-                    ))}
-                  </select>
-                </ModalField>
-                <ModalField label="Tanggal">
-                  <DatePicker value={f.tanggal_penilaian} onChange={(v: string) => set('tanggal_penilaian', v)} />
-                </ModalField>
+            </ModalField>
+            <ModalField label="Penguji">
+              <input value={penguji} readOnly disabled />
+            </ModalField>
+            <ModalField label="Judul" required>
+              <textarea rows={3} maxLength={500} value={f.judul} onChange={(e) => set('judul', e.target.value)} />
+            </ModalField>
+            <ModalField label="Bidang penelitian">
+              <input maxLength={120} value={f.bidang} onChange={(e) => set('bidang', e.target.value)} />
+            </ModalField>
+            <ModalField label="Pendekatan">
+              <select value={f.pendekatan} onChange={(e) => set('pendekatan', e.target.value as KirPendekatan)}>
+                {KIR_PENDEKATAN.map((p) => (
+                  <option key={p} value={p}>{p}</option>
+                ))}
+              </select>
+            </ModalField>
+            <ModalField label="Tanggal">
+              <DatePicker value={f.tanggal_penilaian} onChange={(v: string) => set('tanggal_penilaian', v)} />
+            </ModalField>
+          </div>
+        </section>
+
+        {data.aspek.map((aspek, ai) => {
+          const milik = daftar.filter((d) => d.aspekIndex === ai);
+          return (
+            <section key={`${aspek.kode}-${ai}`} className="kir-card kir-section">
+              <div className="kir-section-head">
+                <h2 className="kir-h2">{aspek.kode}. {aspek.nama}</h2>
+                <span className="kir-muted kir-num">{hasil.sementara[aspek.kode] ?? 0}/{kirMaksAspek(data, ai)}</span>
               </div>
-            </div>
-          </section>
+              {milik.map((ind) => (
+                <IndikatorRow
+                  key={ind.no}
+                  no={ind.no}
+                  ind={ind}
+                  skala={skala}
+                  pendekatan={f.pendekatan}
+                  skor={f.skor[ind.no]}
+                  efektif={hasil.skor[String(ind.no)]}
+                  campuran={f.skor_campuran[ind.no] || {}}
+                  onSkor={(v) => setSkor(ind.no, v)}
+                  onCampuran={(varian, v) => setCampuran(ind.no, varian, v)}
+                />
+              ))}
+            </section>
+          );
+        })}
 
-          <section className="kir-card kir-section kir-rekap">
-            <h2 className="kir-h2">Rekap nilai</h2>
-            <table className="kir-rekap-table">
-              <tbody>
-                {data.aspek.map((a, ai) => (
-                  <tr key={`${a.kode}-${ai}`}>
-                    <td>{a.kode}. {a.nama}</td>
-                    <td className="kir-num">{hasil.sementara[a.kode] ?? 0}/{kirMaksAspek(data, ai)}</td>
-                  </tr>
-                ))}
-                <tr className="kir-rekap-total">
-                  <td>Total</td>
-                  <td className="kir-num">{Object.values(hasil.sementara).reduce((s, v) => s + v, 0)}/{hasil.skor_maks}</td>
+        <section className="kir-card kir-section">
+          <h2 className="kir-h2">Catatan</h2>
+          <div className="kir-fields">
+            <ModalField label="Kekuatan">
+              <textarea rows={2} maxLength={4000} value={f.kekuatan} onChange={(e) => set('kekuatan', e.target.value)} />
+            </ModalField>
+            <ModalField label="Perlu diperbaiki">
+              <textarea rows={2} maxLength={4000} value={f.perbaikan} onChange={(e) => set('perbaikan', e.target.value)} />
+            </ModalField>
+            <ModalField label="Saran">
+              <textarea rows={2} maxLength={4000} value={f.saran} onChange={(e) => set('saran', e.target.value)} />
+            </ModalField>
+          </div>
+        </section>
+        <section className="kir-card kir-section kir-rekap">
+          <h2 className="kir-h2">Rekap nilai</h2>
+          <table className="kir-rekap-table">
+            <tbody>
+              {data.aspek.map((a, ai) => (
+                <tr key={`${a.kode}-${ai}`}>
+                  <td>{a.kode}. {a.nama}</td>
+                  <td className="kir-num">{hasil.sementara[a.kode] ?? 0}/{kirMaksAspek(data, ai)}</td>
                 </tr>
-              </tbody>
-            </table>
-            <div className="kir-rekap-nilai">
-              <span>Nilai akhir</span>
-              <strong>{hasil.lengkap ? nilaiText(hasil.nilai_akhir) : '-'}</strong>
-            </div>
-            <p className="kir-muted kir-small">
-              {hasil.lengkap ? `${hasil.kategori}${hasil.keputusan ? `, ${hasil.keputusan.toLowerCase()}` : ''}` : `${hasil.terisi} dari ${hasil.jumlah_indikator} indikator dinilai`}
-            </p>
-            {!isMobile && <div className="kir-rekap-actions">{tombol}</div>}
-          </section>
-        </aside>
-
-        <div className="kir-main">
-          {data.aspek.map((aspek, ai) => {
-            const milik = daftar.filter((d) => d.aspekIndex === ai);
-            return (
-              <section key={`${aspek.kode}-${ai}`} className="kir-card kir-section">
-                <div className="kir-section-head">
-                  <h2 className="kir-h2">{aspek.kode}. {aspek.nama}</h2>
-                  <span className="kir-muted kir-num">{hasil.sementara[aspek.kode] ?? 0}/{kirMaksAspek(data, ai)}</span>
-                </div>
-                {milik.map((ind) => (
-                  <IndikatorRow
-                    key={ind.no}
-                    no={ind.no}
-                    ind={ind}
-                    skala={skala}
-                    pendekatan={f.pendekatan}
-                    skor={f.skor[ind.no]}
-                    efektif={hasil.skor[String(ind.no)]}
-                    campuran={f.skor_campuran[ind.no] || {}}
-                    onSkor={(v) => setSkor(ind.no, v)}
-                    onCampuran={(varian, v) => setCampuran(ind.no, varian, v)}
-                  />
-                ))}
-              </section>
-            );
-          })}
-
-          <section className="kir-card kir-section">
-            <h2 className="kir-h2">Catatan</h2>
-            <div className="kir-fields">
-              <ModalField label="Kekuatan">
-                <textarea rows={2} maxLength={4000} value={f.kekuatan} onChange={(e) => set('kekuatan', e.target.value)} />
-              </ModalField>
-              <ModalField label="Perlu diperbaiki">
-                <textarea rows={2} maxLength={4000} value={f.perbaikan} onChange={(e) => set('perbaikan', e.target.value)} />
-              </ModalField>
-              <ModalField label="Saran">
-                <textarea rows={2} maxLength={4000} value={f.saran} onChange={(e) => set('saran', e.target.value)} />
-              </ModalField>
-            </div>
-          </section>
-        </div>
+              ))}
+              <tr className="kir-rekap-total">
+                <td>Total</td>
+                <td className="kir-num">{Object.values(hasil.sementara).reduce((s, v) => s + v, 0)}/{hasil.skor_maks}</td>
+              </tr>
+            </tbody>
+          </table>
+          <div className="kir-rekap-nilai">
+            <span>Nilai akhir</span>
+            <strong>{hasil.lengkap ? nilaiText(hasil.nilai_akhir) : '-'}</strong>
+          </div>
+          <p className="kir-muted kir-small">
+            {hasil.lengkap ? `${hasil.kategori}${hasil.keputusan ? `, ${hasil.keputusan.toLowerCase()}` : ''}` : `${hasil.terisi} dari ${hasil.jumlah_indikator} indikator dinilai`}
+          </p>
+        </section>
       </div>
 
-      {isMobile && (
-        <div className="kir-mobile-bar">
-          <span>
-            Nilai <strong>{hasil.lengkap ? nilaiText(hasil.nilai_akhir) : '-'}</strong>
-          </span>
-          <div>{tombol}</div>
-        </div>
-      )}
+      <div className="kir-bar">
+        <span>
+          Nilai <strong>{hasil.lengkap ? nilaiText(hasil.nilai_akhir) : '-'}</strong>
+          {hasil.lengkap && hasil.kategori ? <em>{hasil.kategori}</em> : <em>{hasil.terisi}/{hasil.jumlah_indikator} item</em>}
+        </span>
+        <div>{tombol}</div>
+      </div>
     </div>
   );
 }

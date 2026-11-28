@@ -1,112 +1,242 @@
 /**
  * Excel untuk penilaian KIR offline.
  *
- * Template berisi lembar Penilaian (diisi), Rubrik (acuan deskriptor), Siswa
- * (daftar NISN), Petunjuk, dan lembar tersembunyi _meta yang mencatat versi
- * rubrik. File dibaca di browser; server hanya menerima JSON dan memvalidasi
- * ulang setiap baris seperti input manual.
+ * Template berbentuk formulir penilaian yang sama dengan form jenis
+ * penilaiannya: satu lembar = satu penilaian (identitas, tiap aspek dengan
+ * deskriptor per skor dan kolom Skor, rekap dengan rumus nilai, catatan).
+ * Lembar Siswa berisi daftar NISN, lembar _meta (tersembunyi) mencatat versi
+ * rubrik. Lembar form boleh disalin di Excel; semua lembar form dibaca saat
+ * impor lewat kolom kunci tersembunyi di tiap lembar.
+ *
+ * File dibaca di browser; server hanya menerima JSON dan memvalidasi ulang
+ * setiap penilaian seperti input manual.
  */
 import * as XLSX from 'xlsx-js-style';
+import JSZip from 'jszip';
 import {
   KIR_LABEL_VARIAN,
   KIR_PENDEKATAN,
   kirBobot,
   kirDaftarIndikator,
+  kirMaksAspek,
   kirSkala,
+  kirSkorMaks,
   kirVarianCampuran,
   type KirPendekatan,
   type RubrikVersi,
 } from './rubrik';
 import type { Penilaian, Siswa } from './view';
 
-const FORMAT = 'acca-kir-penilaian-v1';
-const HEAD = {
-  font: { bold: true, color: { rgb: 'FFFFFF' } },
-  fill: { fgColor: { rgb: '2563EB' } },
-  alignment: { vertical: 'center', horizontal: 'center', wrapText: true },
-  border: { top: { style: 'thin' }, bottom: { style: 'thin' }, left: { style: 'thin' }, right: { style: 'thin' } },
+const FORMAT = 'acca-kir-form-v2';
+const JUMLAH_LEMBAR = 10;
+
+const tepi = { style: 'thin', color: { rgb: '94A3B8' } };
+const BORDER = { top: tepi, bottom: tepi, left: tepi, right: tepi };
+const S = {
+  judul: { font: { bold: true, sz: 14 }, alignment: { horizontal: 'center' } },
+  sub: { font: { italic: true, sz: 10, color: { rgb: '475569' } }, alignment: { horizontal: 'center' } },
+  bagian: { font: { bold: true, sz: 11 } },
+  label: { font: { bold: true }, fill: { fgColor: { rgb: 'F1F5F9' } }, border: BORDER, alignment: { vertical: 'top', wrapText: true } },
+  isian: { fill: { fgColor: { rgb: 'FFFBEB' } }, border: BORDER, alignment: { vertical: 'top', wrapText: true }, numFmt: '@' },
+  head: { font: { bold: true }, fill: { fgColor: { rgb: 'DBE4F3' } }, border: BORDER, alignment: { horizontal: 'center', vertical: 'center', wrapText: true } },
+  sel: { border: BORDER, alignment: { vertical: 'top', wrapText: true }, font: { sz: 9 } },
+  no: { border: BORDER, alignment: { horizontal: 'center', vertical: 'top' } },
+  skor: { fill: { fgColor: { rgb: 'FFFBEB' } }, border: BORDER, alignment: { horizontal: 'center', vertical: 'center' }, font: { bold: true, sz: 12 } },
+  hitung: { font: { bold: true }, border: BORDER, alignment: { horizontal: 'center' } },
+  catatan: { font: { italic: true, sz: 9, color: { rgb: '64748B' } }, alignment: { wrapText: true } },
 };
-const WRAP = { alignment: { vertical: 'top', wrapText: true } };
-const KOLOM_AWAL = ['NISN', 'Judul', 'Bidang', 'Pendekatan', 'Tanggal'] as const;
-const KOLOM_AKHIR = ['Kekuatan', 'Perlu diperbaiki', 'Saran'] as const;
-const BARIS_KOSONG = 100;
 
 const namaFile = (s: string) => s.replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '_') || 'KIR';
 const hariIni = () => {
   const d = new Date();
   return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 };
-
-function gayaHeader(ws: XLSX.WorkSheet, kolom: number) {
-  for (let c = 0; c < kolom; c++) {
-    const ref = XLSX.utils.encode_cell({ r: 0, c });
-    if (ws[ref]) ws[ref].s = HEAD;
-  }
-}
+const kolomHuruf = (c: number) => XLSX.utils.encode_col(c);
+const strRumus = (s: string) => `"${s.replace(/"/g, '""')}"`;
 
 /* ================================ TEMPLATE ================================ */
 
-export function unduhTemplate(rubrik: RubrikVersi, jenisNama: string, roster: Siswa[]) {
+/**
+ * Satu lembar formulir. Kolom: A No, B Item, lalu satu kolom per tingkat
+ * skala, lalu Skor; kolom terakhir (tersembunyi) berisi kunci untuk impor.
+ */
+function lembarForm(rubrik: RubrikVersi, jenisNama: string) {
   const data = rubrik.data;
-  const daftar = kirDaftarIndikator(data);
   const skala = kirSkala(data);
-  const skorSah = skala.map((l) => l.skor).join(', ');
+  const daftar = kirDaftarIndikator(data);
+  const L = skala.length;
+  const cSkor = 2 + L;
+  const cKunci = cSkor + 1;
+  const akhir = cSkor;
+  const ws: XLSX.WorkSheet = {};
+  const merges: XLSX.Range[] = [];
+  let r = 0;
 
-  // Lembar Penilaian
-  const header = [...KOLOM_AWAL, ...daftar.map((d) => `${d.no}. ${d.nama}`), ...KOLOM_AKHIR];
-  const ws = XLSX.utils.aoa_to_sheet([header]);
-  for (let r = 1; r <= BARIS_KOSONG; r++) {
-    // NISN dan tanggal sebagai teks agar nol di depan NISN tidak hilang.
-    for (const c of [0, 4]) ws[XLSX.utils.encode_cell({ r, c })] = { v: '', t: 's', z: '@', s: { numFmt: '@' } };
-  }
-  ws['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: BARIS_KOSONG, c: header.length - 1 } });
-  ws['!cols'] = header.map((h, i) => ({ wch: i === 1 ? 40 : i < KOLOM_AWAL.length ? 16 : Math.min(28, Math.max(12, h.length / 2)) }));
-  ws['!rows'] = [{ hpt: 48 }];
-  ws['!freeze'] = { xSplit: 2, ySplit: 1 };
-  gayaHeader(ws, header.length);
+  const set = (row: number, col: number, cell: XLSX.CellObject) => {
+    ws[XLSX.utils.encode_cell({ r: row, c: col })] = cell;
+  };
+  const teks = (row: number, col: number, v: string, s?: object) => set(row, col, { t: 's', v, s } as XLSX.CellObject);
+  const kunci = (row: number, k: string) => teks(row, cKunci, k);
+  const gabung = (row: number, c1: number, c2: number) => merges.push({ s: { r: row, c: c1 }, e: { r: row, c: c2 } });
+  const isiKosong = (row: number, c1: number, c2: number, style: object) => {
+    for (let c = c1; c <= c2; c++) set(row, c, { t: 's', v: '', s: style } as XLSX.CellObject);
+  };
+  const ref = (row: number, col: number) => `${kolomHuruf(col)}${row + 1}`;
 
-  // Lembar Rubrik
-  const rubrikRows: (string | number)[][] = [['No', 'Aspek', 'Item penilaian', 'Bobot', 'Deskriptor untuk', ...skala.map((l) => `${l.skor} (${l.label})`)]];
-  for (const d of daftar) {
-    const aspek = `${data.aspek[d.aspekIndex].kode}. ${data.aspek[d.aspekIndex].nama}`;
-    if (d.deskriptor) rubrikRows.push([d.no, aspek, d.nama, kirBobot(d), 'Semua pendekatan', ...d.deskriptor]);
-    else for (const v of kirVarianCampuran(d)) rubrikRows.push([d.no, aspek, d.nama, kirBobot(d), KIR_LABEL_VARIAN[v], ...(d.varian?.[v] || [])]);
+  // Judul
+  const [judulUtama, ...subJudul] = data.judul.split(' — ');
+  teks(r, 0, judulUtama.toUpperCase(), S.judul);
+  gabung(r, 0, akhir);
+  kunci(r, FORMAT);
+  r++;
+  teks(r, 0, `${subJudul.join(' — ') || jenisNama} | Rubrik versi ${rubrik.versi}`, S.sub);
+  gabung(r, 0, akhir);
+  r += 2;
+
+  // Identitas
+  teks(r++, 0, 'Identitas', S.bagian);
+  const identitas: [string, string, string][] = [
+    ['nisn', 'NISN siswa / kelompok', 'Salin dari lembar Siswa; pisahkan dengan koma, maksimal 6'],
+    ['judul', 'Judul', ''],
+    ['bidang', 'Bidang penelitian', ''],
+    ['pendekatan', 'Pendekatan penelitian', KIR_PENDEKATAN.join(' / ')],
+    ['tanggal', 'Hari / tanggal penilaian', 'TTTT-BB-HH, mis. 2026-11-28'],
+  ];
+  for (const [k, label, petunjuk] of identitas) {
+    teks(r, 0, label, S.label);
+    set(r, 1, { t: 's', v: '', s: S.label } as XLSX.CellObject);
+    gabung(r, 0, 1);
+    isiKosong(r, 2, akhir, S.isian);
+    gabung(r, 2, akhir);
+    kunci(r, k);
+    if (petunjuk) teks(r, cKunci + 1, petunjuk, S.catatan);
+    r++;
   }
-  const wsRubrik = XLSX.utils.aoa_to_sheet(rubrikRows);
-  wsRubrik['!cols'] = [{ wch: 5 }, { wch: 24 }, { wch: 30 }, { wch: 7 }, { wch: 16 }, ...skala.map(() => ({ wch: 36 }))];
-  gayaHeader(wsRubrik, rubrikRows[0].length);
-  for (let r = 1; r < rubrikRows.length; r++)
-    for (let c = 0; c < rubrikRows[0].length; c++) {
-      const ref = XLSX.utils.encode_cell({ r, c });
-      if (wsRubrik[ref]) wsRubrik[ref].s = WRAP;
+  teks(r, 0, 'Penguji', S.label);
+  set(r, 1, { t: 's', v: '', s: S.label } as XLSX.CellObject);
+  gabung(r, 0, 1);
+  teks(r, 2, 'Otomatis dari akun yang mengimpor', { ...S.sel, font: { italic: true, color: { rgb: '64748B' } } });
+  isiKosong(r, 3, akhir, S.sel);
+  gabung(r, 2, akhir);
+  r += 2;
+
+  if (data.petunjuk) {
+    teks(r, 0, 'Petunjuk Penilaian', S.bagian);
+    r++;
+    teks(r, 0, data.petunjuk, { alignment: { wrapText: true, vertical: 'top' } });
+    gabung(r, 0, akhir);
+    r += 2;
+  }
+
+  // Aspek
+  const selSkor: string[] = [];
+  const selSubtotal: string[] = [];
+  data.aspek.forEach((a, ai) => {
+    teks(r++, 0, `${a.kode}. ${a.nama}`, S.bagian);
+    teks(r, 0, 'No', S.head);
+    teks(r, 1, 'Item penilaian', S.head);
+    skala.forEach((l, i) => teks(r, 2 + i, `${l.skor} (${l.label})`, S.head));
+    teks(r, cSkor, 'Skor', S.head);
+    r++;
+    const suku: string[] = [];
+    for (const d of daftar.filter((x) => x.aspekIndex === ai)) {
+      set(r, 0, { t: 'n', v: d.no, s: S.no } as XLSX.CellObject);
+      const bobot = kirBobot(d);
+      teks(r, 1, bobot > 1 ? `${d.nama} (bobot ${bobot})` : d.nama, S.sel);
+      skala.forEach((_l, i) => {
+        const isi = d.deskriptor
+          ? d.deskriptor[i]
+          : kirVarianCampuran(d).map((v) => `${KIR_LABEL_VARIAN[v]}: ${d.varian?.[v]?.[i] ?? ''}`).join('\n');
+        teks(r, 2 + i, isi || '', S.sel);
+      });
+      set(r, cSkor, { t: 's', v: '', s: S.skor } as XLSX.CellObject);
+      kunci(r, `item:${d.no}`);
+      selSkor.push(ref(r, cSkor));
+      suku.push(bobot > 1 ? `${ref(r, cSkor)}*${bobot}` : `N(${ref(r, cSkor)})`);
+      r++;
     }
+    teks(r, 0, `Subtotal ${a.kode} (maks. ${kirMaksAspek(data, ai)})`, { font: { bold: true } });
+    gabung(r, 0, cSkor - 1);
+    set(r, cSkor, { t: 'n', v: 0, f: suku.join('+'), s: S.hitung } as XLSX.CellObject);
+    selSubtotal.push(ref(r, cSkor));
+    r += 2;
+  });
 
-  // Lembar Siswa
+  // Rekap
+  const maks = kirSkorMaks(data);
+  teks(r++, 0, 'Rekapitulasi Nilai', S.bagian);
+  const baris = (label: string, cell: XLSX.CellObject) => {
+    teks(r, 0, label, S.label);
+    set(r, 1, { t: 's', v: '', s: S.label } as XLSX.CellObject);
+    gabung(r, 0, 1);
+    set(r, 2, { ...cell, s: S.hitung } as XLSX.CellObject);
+    return ref(r++, 2);
+  };
+  const lengkap = `COUNT(${selSkor.join(',')})=${selSkor.length}`;
+  const total = baris(`Total skor (maks. ${maks})`, { t: 'n', v: 0, f: selSubtotal.join('+') } as XLSX.CellObject);
+  const nilai = baris('Nilai akhir = total ÷ maks × 100', { t: 's', v: '', f: `IF(${lengkap},ROUND(${total}/${maks}*100,2),"")` } as XLSX.CellObject);
+  const kat = [...data.kategori].sort((x, y) => y.min - x.min);
+  const rumusKat = kat.slice(0, -1).reduceRight(
+    (acc, k) => `IF(${nilai}>=${k.min},${strRumus(k.label)},${acc})`,
+    strRumus(kat[kat.length - 1]?.label || '')
+  );
+  baris('Kategori', { t: 's', v: '', f: `IF(${nilai}="","",${rumusKat})` } as XLSX.CellObject);
+  teks(r++, 0, 'Nilai dan kategori muncul setelah semua item diberi skor.', S.catatan);
+  r++;
+
+  // Catatan
+  teks(r++, 0, 'Catatan dan Umpan Balik', S.bagian);
+  for (const [k, label] of [['kekuatan', 'Kekuatan'], ['perbaikan', 'Hal yang perlu diperbaiki'], ['saran', 'Saran tindak lanjut']]) {
+    teks(r, 0, label, S.label);
+    set(r, 1, { t: 's', v: '', s: S.label } as XLSX.CellObject);
+    gabung(r, 0, 1);
+    isiKosong(r, 2, akhir, S.isian);
+    gabung(r, 2, akhir);
+    kunci(r, k);
+    r++;
+  }
+
+  ws['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r, c: cKunci + 1 } });
+  ws['!merges'] = merges;
+  ws['!cols'] = [
+    { wch: 5 },
+    { wch: 26 },
+    ...skala.map(() => ({ wch: L > 5 ? 22 : 30 })),
+    { wch: 8 },
+    { wch: 12, hidden: true },
+    { wch: 40 },
+  ];
+  return ws;
+}
+
+/** Buat isi file template (.xlsx). Dipisah dari unduhan agar bisa diuji. */
+export async function buatTemplate(rubrik: RubrikVersi, jenisNama: string, roster: Siswa[], jumlah = JUMLAH_LEMBAR): Promise<Uint8Array> {
+  const wb = XLSX.utils.book_new();
+  const n = Math.min(50, Math.max(1, jumlah));
+  for (let i = 1; i <= n; i++) XLSX.utils.book_append_sheet(wb, lembarForm(rubrik, jenisNama), `Penilaian ${i}`);
+
   const wsSiswa = XLSX.utils.aoa_to_sheet([['NISN', 'Nama', 'Kelas'], ...roster.map((s) => [s.nisn, s.nama, s.kelas])]);
   for (let r = 1; r <= roster.length; r++) {
     const ref = XLSX.utils.encode_cell({ r, c: 0 });
     if (wsSiswa[ref]) wsSiswa[ref] = { v: String(wsSiswa[ref].v), t: 's', z: '@' };
   }
+  ['A1', 'B1', 'C1'].forEach((c) => { if (wsSiswa[c]) wsSiswa[c].s = S.head; });
   wsSiswa['!cols'] = [{ wch: 14 }, { wch: 34 }, { wch: 12 }];
-  gayaHeader(wsSiswa, 3);
+  XLSX.utils.book_append_sheet(wb, wsSiswa, 'Siswa');
 
-  // Lembar Petunjuk
-  const petunjuk = [
-    [`Template penilaian: ${jenisNama} (rubrik versi ${rubrik.versi})`],
+  const wsPetunjuk = XLSX.utils.aoa_to_sheet([
+    [`Template ${jenisNama} (rubrik versi ${rubrik.versi})`],
     [''],
-    ['Cara mengisi lembar Penilaian:'],
-    ['1. Satu baris untuk satu penilaian (satu siswa atau satu kelompok).'],
-    ['2. NISN: salin dari lembar Siswa. Untuk kelompok, pisahkan dengan koma, mis. 0012345678, 0012345679 (maksimal 6).'],
-    [`3. Pendekatan: ${KIR_PENDEKATAN.join(' / ')}.`],
-    ['4. Tanggal: format TTTT-BB-HH, mis. 2026-11-28. Kosongkan untuk tanggal impor.'],
-    [`5. Kolom item penilaian diisi skor: ${skorSah}. Deskriptor tiap skor ada di lembar Rubrik.`],
-    ['   Untuk pendekatan Campuran, isi skor akhir item (rata-rata deskriptor yang relevan, dibulatkan).'],
-    ['6. Baris yang semua itemnya terisi disimpan sebagai Selesai; selebihnya sebagai Draf.'],
-    ['7. Mengimpor ulang file yang sama memperbarui penilaian dengan judul dan siswa yang sama, bukan menambah data ganda.'],
-    ['8. Jangan mengubah judul kolom dan jangan menghapus lembar _meta.'],
-  ];
-  const wsPetunjuk = XLSX.utils.aoa_to_sheet(petunjuk);
-  wsPetunjuk['!cols'] = [{ wch: 110 }];
+    ['1. Satu lembar "Penilaian" untuk satu penilaian (satu siswa atau satu kelompok).'],
+    ['2. Isi kotak kuning: NISN (salin dari lembar Siswa), judul, bidang, pendekatan, tanggal, skor tiap item, dan catatan.'],
+    [`3. Skor diisi salah satu dari: ${kirSkala(rubrik.data).map((l) => l.skor).join(', ')}. Untuk pendekatan Campuran, isi skor akhir item.`],
+    ['4. Butuh lebih banyak lembar? Klik kanan tab "Penilaian 1" → Move or Copy → centang Create a copy. Lembar kosong diabaikan saat impor.'],
+    ['5. Lembar yang semua itemnya terisi disimpan sebagai Selesai; selebihnya sebagai Draf.'],
+    ['6. Mengimpor ulang file yang sama memperbarui penilaian dengan judul dan siswa yang sama, bukan menambah data ganda.'],
+    ['7. Jangan mengubah susunan baris form dan jangan menghapus lembar _meta.'],
+  ]);
+  wsPetunjuk['!cols'] = [{ wch: 120 }];
+  XLSX.utils.book_append_sheet(wb, wsPetunjuk, 'Petunjuk');
 
   const wsMeta = XLSX.utils.aoa_to_sheet([
     ['format', FORMAT],
@@ -114,21 +244,39 @@ export function unduhTemplate(rubrik: RubrikVersi, jenisNama: string, roster: Si
     ['jenis_id', rubrik.jenis_id],
     ['versi', rubrik.versi],
   ]);
-
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, 'Penilaian');
-  XLSX.utils.book_append_sheet(wb, wsRubrik, 'Rubrik');
-  XLSX.utils.book_append_sheet(wb, wsSiswa, 'Siswa');
-  XLSX.utils.book_append_sheet(wb, wsPetunjuk, 'Petunjuk');
   XLSX.utils.book_append_sheet(wb, wsMeta, '_meta');
-  wb.Workbook = { Sheets: [{}, {}, {}, {}, { Hidden: 1 }] };
-  XLSX.writeFile(wb, `Template_${namaFile(jenisNama)}_v${rubrik.versi}.xlsx`);
+  wb.Workbook = { Sheets: wb.SheetNames.map((nama) => (nama === '_meta' ? { Hidden: 1 } : {})) };
+  const xlsx = XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
+  // Minta Excel/LibreOffice menghitung ulang rumus saat file dibuka, agar nilai
+  // langsung tampil dan tidak tertahan di nilai awal 0.
+  const zip = await JSZip.loadAsync(xlsx);
+  const path = 'xl/workbook.xml';
+  const xml = await zip.file(path)!.async('string');
+  if (!/<calcPr\b/.test(xml)) {
+    const calc = '<calcPr calcId="0" fullCalcOnLoad="1"/>';
+    zip.file(path, /<\/definedNames>/.test(xml) ? xml.replace('</definedNames>', `</definedNames>${calc}`) : xml.replace('</sheets>', `</sheets>${calc}`));
+  }
+  return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
+}
+
+export async function unduhTemplate(rubrik: RubrikVersi, jenisNama: string, roster: Siswa[], jumlah = JUMLAH_LEMBAR) {
+  const isi = await buatTemplate(rubrik, jenisNama, roster, jumlah);
+  const blob = new Blob([isi as BlobPart], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `Template_${namaFile(jenisNama)}_v${rubrik.versi}.xlsx`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 /* ================================== BACA ================================== */
 
 export type BarisImpor = {
   baris: number;
+  lembar: string;
   anggota: { nisn: string }[];
   nama: string[];
   judul: string;
@@ -145,7 +293,7 @@ export type BarisImpor = {
 
 export type HasilBaca = { rubrikId: string; versi: number; baris: BarisImpor[] };
 
-const teks = (v: unknown) => (v == null ? '' : v instanceof Date ? '' : String(v).trim());
+const teksSel = (v: unknown) => (v == null ? '' : v instanceof Date ? '' : String(v).trim());
 
 function tanggal(v: unknown): string | null {
   if (v == null || v === '') return hariIni();
@@ -172,24 +320,14 @@ export async function bacaTemplate(
 
   const meta = wb.Sheets['_meta'];
   const metaRows = meta ? (XLSX.utils.sheet_to_json(meta, { header: 1 }) as unknown[][]) : [];
-  const metaMap = Object.fromEntries(metaRows.map((r) => [teks(r[0]), r[1]]));
-  if (metaMap.format !== FORMAT || !metaMap.rubrik_id) throw new Error('File ini bukan template penilaian KIR. Unduh template dari halaman KIR.');
-  const rubrik = await ambilRubrik(teks(metaMap.rubrik_id));
+  const metaMap = Object.fromEntries(metaRows.map((r) => [teksSel(r[0]), r[1]]));
+  if (metaMap.format !== FORMAT || !metaMap.rubrik_id) throw new Error('File ini bukan template penilaian KIR terbaru. Unduh template dari halaman KIR.');
+  const rubrik = await ambilRubrik(teksSel(metaMap.rubrik_id));
   const daftar = kirDaftarIndikator(rubrik.data);
-  const sah = new Set(kirSkala(rubrik.data).map((l) => l.skor));
-
-  const ws = wb.Sheets['Penilaian'];
-  if (!ws) throw new Error('Lembar "Penilaian" tidak ditemukan.');
-  const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: true }) as unknown[][];
-  const header = (rows[0] || []).map(teks);
-  const kolom = (nama: string) => header.indexOf(nama);
-  for (const k of [...KOLOM_AWAL, ...KOLOM_AKHIR]) if (kolom(k) < 0) throw new Error(`Kolom "${k}" tidak ditemukan. Jangan mengubah judul kolom template.`);
-  const kolomItem = new Map<number, number>();
-  header.forEach((h, i) => {
-    const m = /^(\d+)\./.exec(h);
-    if (m) kolomItem.set(Number(m[1]), i);
-  });
-  if (daftar.some((d) => !kolomItem.has(d.no))) throw new Error('Kolom item penilaian tidak lengkap. Gunakan template yang sesuai versi rubriknya.');
+  const skala = kirSkala(rubrik.data);
+  const sah = new Set(skala.map((l) => l.skor));
+  const cSkor = 2 + skala.length;
+  const cKunci = cSkor + 1;
 
   const siswa = new Map(roster.map((s) => [s.nisn, s]));
   const cariNisn = (raw: string) => {
@@ -199,64 +337,89 @@ export async function bacaTemplate(
   };
 
   const hasil: BarisImpor[] = [];
-  rows.slice(1).forEach((row, idx) => {
-    const sel = (i: number) => row[i];
-    if (!row.some((v) => teks(v) !== '' || v instanceof Date)) return; // baris kosong
-    const masalah: string[] = [];
+  for (const nama of wb.SheetNames) {
+    const ws = wb.Sheets[nama];
+    const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: true }) as unknown[][];
+    if (teksSel(rows[0]?.[cKunci]) !== FORMAT) continue; // bukan lembar form
 
-    const nisnMentah = teks(sel(kolom('NISN'))).split(/[,;\n]+/).map((s) => s.trim()).filter(Boolean);
+    const nilai: Record<string, unknown> = {};
+    const skorMentah: Record<number, unknown> = {};
+    rows.forEach((row) => {
+      const k = teksSel(row[cKunci]);
+      if (!k) return;
+      const m = /^item:(\d+)$/.exec(k);
+      if (m) skorMentah[Number(m[1])] = row[cSkor];
+      else nilai[k] = row[2];
+    });
+
+    const kosong =
+      !teksSel(nilai.nisn) && !teksSel(nilai.judul) && Object.values(skorMentah).every((v) => teksSel(v) === '');
+    if (kosong) continue;
+
+    const masalah: string[] = [];
+    if (daftar.some((d) => !(d.no in skorMentah))) masalah.push('Susunan form tidak sesuai versi rubrik');
+
+    const nisnMentah = teksSel(nilai.nisn).split(/[,;\n]+/).map((s) => s.trim()).filter(Boolean);
     const anggota: { nisn: string }[] = [];
-    const nama: string[] = [];
+    const namaSiswa: string[] = [];
     for (const n of nisnMentah) {
       const cocok = cariNisn(n);
       if (!cocok) masalah.push(`NISN ${n} tidak ditemukan di kelas reguler`);
       else if (!anggota.some((a) => a.nisn === cocok)) {
         anggota.push({ nisn: cocok });
-        nama.push(siswa.get(cocok)!.nama);
+        namaSiswa.push(siswa.get(cocok)!.nama);
       }
     }
     if (!nisnMentah.length) masalah.push('NISN kosong');
     if (anggota.length > 6) masalah.push('Maksimal 6 siswa');
 
-    const judul = teks(sel(kolom('Judul')));
+    const judul = teksSel(nilai.judul);
     if (!judul) masalah.push('Judul kosong');
-    const pendekatanMentah = teks(sel(kolom('Pendekatan')));
+    const pendekatanMentah = teksSel(nilai.pendekatan);
     const pendekatan = (KIR_PENDEKATAN.find((p) => p.toLowerCase() === pendekatanMentah.toLowerCase()) || '') as KirPendekatan;
     if (!pendekatan) masalah.push(pendekatanMentah ? `Pendekatan "${pendekatanMentah}" tidak dikenal` : 'Pendekatan kosong');
-    const tgl = tanggal(sel(kolom('Tanggal')));
+    const tgl = tanggal(nilai.tanggal);
     if (!tgl) masalah.push('Format tanggal tidak dikenal');
 
     const skor: Record<string, number> = {};
     for (const d of daftar) {
-      const raw = sel(kolomItem.get(d.no)!);
+      const raw = skorMentah[d.no];
       if (raw === '' || raw == null) continue;
       const v = Number(String(raw).replace(',', '.'));
-      if (!sah.has(v)) masalah.push(`Skor item ${d.no} (${teks(raw)}) tidak ada di skala`);
+      if (!sah.has(v)) masalah.push(`Skor item ${d.no} (${teksSel(raw)}) tidak ada di skala`);
       else skor[String(d.no)] = v;
     }
 
     hasil.push({
-      baris: idx + 2,
+      baris: hasil.length + 1,
+      lembar: nama,
       anggota,
-      nama,
+      nama: namaSiswa,
       judul,
-      bidang: teks(sel(kolom('Bidang'))),
+      bidang: teksSel(nilai.bidang),
       pendekatan,
       tanggal_penilaian: tgl || '',
       skor,
-      kekuatan: teks(sel(kolom('Kekuatan'))),
-      perbaikan: teks(sel(kolom('Perlu diperbaiki'))),
-      saran: teks(sel(kolom('Saran'))),
+      kekuatan: teksSel(nilai.kekuatan),
+      perbaikan: teksSel(nilai.perbaikan),
+      saran: teksSel(nilai.saran),
       lengkap: Object.keys(skor).length === daftar.length,
       masalah,
     });
-  });
-  if (!hasil.length) throw new Error('Lembar Penilaian belum berisi data.');
-  if (hasil.length > 200) throw new Error('Maksimal 200 baris per impor. Bagi menjadi beberapa file.');
+  }
+  if (!hasil.length) throw new Error('Belum ada lembar penilaian yang diisi.');
+  if (hasil.length > 200) throw new Error('Maksimal 200 penilaian per impor. Bagi menjadi beberapa file.');
   return { rubrikId: rubrik.id, versi: rubrik.versi, baris: hasil };
 }
 
 /* ================================== REKAP ================================== */
+
+function gayaHeader(ws: XLSX.WorkSheet, kolom: number) {
+  for (let c = 0; c < kolom; c++) {
+    const ref = XLSX.utils.encode_cell({ r: 0, c });
+    if (ws[ref]) ws[ref].s = S.head;
+  }
+}
 
 export function unduhRekap(rows: Penilaian[]) {
   const data = rows.map((r, i) => ({

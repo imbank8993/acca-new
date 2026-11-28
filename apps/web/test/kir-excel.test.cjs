@@ -14,9 +14,9 @@ vm.runInNewContext(
   ts.transpileModule(fs.readFileSync('apps/web/app/kir/excel.ts', 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText,
-  { module: box, exports: box.exports, require: (n) => (n === 'xlsx-js-style' ? XLSX : n === './rubrik' ? shared : {}), Date, Map, Set, Number, String, Object, Math }
+  { module: box, exports: box.exports, require: (n) => (n === 'xlsx-js-style' ? XLSX : n === 'jszip' ? { default: require('jszip') } : n === './rubrik' ? shared : {}), Date, Map, Set, Number, String, Object, Math, Promise }
 );
-const { unduhTemplate, bacaTemplate } = box.exports;
+const { buatTemplate, bacaTemplate } = box.exports;
 const j = (v) => JSON.parse(JSON.stringify(v));
 
 const bawaanSrc = fs.readFileSync('apps/api/src/kir/kir-rubrik-bawaan.ts', 'utf8');
@@ -26,55 +26,92 @@ const roster = [
   { nisn: '0012345678', nama: 'Ani', kelas: 'XI A' },
   { nisn: '0012345679', nama: 'Budi', kelas: 'XI B' },
 ];
+const C_ISI = 2;
+const C_SKOR = 2 + 4;
+const C_KUNCI = C_SKOR + 1;
 
-test('template round-trip: guru mengisi di Excel lalu hasilnya terbaca sesuai rubrik', async () => {
+async function tulisTemplate() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kir-xlsx-'));
-  const cwd = process.cwd();
-  process.chdir(dir);
-  try {
-    unduhTemplate(rubrik, 'Proposal KIR', roster);
-  } finally {
-    process.chdir(cwd);
+  const file = path.join(dir, 'Template.xlsx');
+  fs.writeFileSync(file, Buffer.from(await buatTemplate(rubrik, 'Proposal KIR', roster)));
+  return { dir, file };
+}
+
+/** Isi satu lembar form seperti guru di Excel: cari baris lewat kolom kunci tersembunyi. */
+function isiLembar(ws, isian) {
+  const range = XLSX.utils.decode_range(ws['!ref']);
+  for (let r = range.s.r; r <= range.e.r; r++) {
+    const k = ws[XLSX.utils.encode_cell({ r, c: C_KUNCI })]?.v;
+    if (!(k in isian)) continue;
+    const v = isian[k];
+    const c = String(k).startsWith('item:') ? C_SKOR : C_ISI;
+    ws[XLSX.utils.encode_cell({ r, c })] = v instanceof Date ? { t: 'd', v } : { t: typeof v === 'number' ? 'n' : 's', v };
   }
-  const file = path.join(dir, 'Template_Proposal_KIR_v3.xlsx');
-  assert(fs.existsSync(file));
+}
 
-  const wb = XLSX.readFile(file);
-  assert.deepEqual(wb.SheetNames, ['Penilaian', 'Rubrik', 'Siswa', 'Petunjuk', '_meta']);
-  const header = XLSX.utils.sheet_to_json(wb.Sheets.Penilaian, { header: 1 })[0];
-  assert.equal(header.length, 5 + 20 + 3);
-  assert.equal(header[5], '1. Judul penelitian');
+const bacaFile = async (p) => {
+  const buf = fs.readFileSync(p);
+  const f = { name: path.basename(p), size: buf.length, arrayBuffer: async () => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.length) };
+  return bacaTemplate(f, async (id) => { assert.equal(id, rubrik.id); return rubrik; }, roster);
+};
 
-  // Isi seperti di Excel: NISN tanpa nol di depan, tanggal jadi Date, satu baris kosong di tengah.
-  const isi = (r, nilai) => nilai.forEach((v, c) => { if (v !== undefined) wb.Sheets.Penilaian[XLSX.utils.encode_cell({ r, c })] = v instanceof Date ? { t: 'd', v } : { t: typeof v === 'number' ? 'n' : 's', v }; });
-  isi(1, ['12345679, 0012345678', 'Pengaruh air', '', 'kuantitatif', new Date(2026, 10, 20), ...Array(20).fill(3), 'Bagus', '', '']);
-  isi(3, ['0012345678', 'Draf saja', 'Biologi', 'R&D', '28/11/2026', 4]);
-  isi(4, ['999', '', '', 'Lain', 'kemarin', 7]);
+test('template berbentuk form penilaian per lembar, sesuai susunan rubrik', async () => {
+  const { file } = await tulisTemplate();
+  const wb = XLSX.readFile(file, { cellFormula: true });
+  assert.equal(wb.SheetNames.filter((n) => n.startsWith('Penilaian ')).length, 10);
+  assert.deepEqual(wb.SheetNames.slice(-3), ['Siswa', 'Petunjuk', '_meta']);
+
+  const rows = XLSX.utils.sheet_to_json(wb.Sheets['Penilaian 1'], { header: 1, defval: '' });
+  const teks = rows.map((r) => r.join(' | ')).join('\n');
+  // Urutan bagian sama dengan form: identitas, aspek A–C, rekap, catatan.
+  const posisi = ['Identitas', 'A. Dokumen Proposal', 'B. Presentasi dan Tanya Jawab', 'C. Sikap Ilmiah dan Kerja Sama', 'Rekapitulasi Nilai', 'Catatan dan Umpan Balik'].map((s) => teks.indexOf(s));
+  assert(posisi.every((p, i) => p >= 0 && (i === 0 || p > posisi[i - 1])), 'urutan bagian form');
+  assert(teks.includes('4 (Sangat baik) | 3 (Baik) | 2 (Cukup) | 1 (Kurang) | Skor'));
+  assert(teks.includes('Spesifik, singkat, mencerminkan variabel dan objek penelitian'));
+  assert(teks.toLowerCase().includes('kuantitatif: hipotesis logis')); // deskriptor per pendekatan dalam satu sel
+  const kunci = rows.map((r) => r[C_KUNCI]).filter(Boolean);
+  assert.equal(kunci.filter((k) => String(k).startsWith('item:')).length, 20);
+  // Rumus nilai ada di lembar.
+  const rumus = Object.values(wb.Sheets['Penilaian 1']).filter((c) => c && c.f).map((c) => c.f).join(' ');
+  assert(/ROUND\(.+\/80\*100,2\)/.test(rumus));
+  assert(rumus.includes('"Sangat baik"'));
+  // Rumus dihitung ulang saat file dibuka.
+  const xml = await (await require('jszip').loadAsync(fs.readFileSync(file))).file('xl/workbook.xml').async('string');
+  assert.match(xml, /<calcPr calcId="0" fullCalcOnLoad="1"\/>/);
+});
+
+test('lembar yang diisi (termasuk salinan) terbaca; lembar kosong diabaikan', async () => {
+  const { dir, file } = await tulisTemplate();
+  const wb = XLSX.readFile(file, { cellStyles: true, cellFormula: true });
+  const skor = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`item:${i + 1}`, 3]));
+  isiLembar(wb.Sheets['Penilaian 1'], {
+    nisn: '12345679, 0012345678', judul: 'Pengaruh air', pendekatan: 'kuantitatif', tanggal: new Date(2026, 10, 20), kekuatan: 'Bagus', ...skor,
+  });
+  isiLembar(wb.Sheets['Penilaian 3'], { nisn: '0012345678', judul: 'Draf saja', bidang: 'Biologi', pendekatan: 'R&D', tanggal: '28/11/2026', 'item:1': 4 });
+  // Lembar hasil "Move or Copy" di Excel.
+  const salinan = JSON.parse(JSON.stringify(wb.Sheets['Penilaian 2']));
+  isiLembar(salinan, { nisn: '999', pendekatan: 'Lain', tanggal: 'kemarin', 'item:2': 7 });
+  XLSX.utils.book_append_sheet(wb, salinan, 'Penilaian 1 (2)');
   const out = path.join(dir, 'isi.xlsx');
   XLSX.writeFile(wb, out);
 
-  const buf = fs.readFileSync(out);
-  const fileLike = { name: 'isi.xlsx', size: buf.length, arrayBuffer: async () => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.length) };
-  const hasil = await bacaTemplate(fileLike, async (id) => { assert.equal(id, rubrik.id); return rubrik; }, roster);
-
+  const hasil = await bacaFile(out);
   assert.equal(hasil.rubrikId, rubrik.id);
-  assert.equal(hasil.baris.length, 3);
+  assert.deepEqual(j(hasil.baris.map((b) => b.lembar)), ['Penilaian 1', 'Penilaian 3', 'Penilaian 1 (2)']);
   const [a, b, c] = hasil.baris;
-  assert.equal(a.baris, 2);
   assert.deepEqual(j(a.anggota.map((x) => x.nisn)), ['0012345679', '0012345678']);
   assert.equal(a.pendekatan, 'Kuantitatif');
   assert.equal(a.tanggal_penilaian, '2026-11-20');
   assert.equal(a.lengkap, true);
-  assert.deepEqual(j(a.masalah), []);
   assert.equal(a.kekuatan, 'Bagus');
+  assert.deepEqual(j(a.masalah), []);
 
-  assert.equal(b.baris, 4);
   assert.equal(b.tanggal_penilaian, '2026-11-28');
+  assert.equal(b.bidang, 'Biologi');
   assert.equal(b.lengkap, false);
   assert.deepEqual(j(b.skor), { 1: 4 });
   assert.deepEqual(j(b.masalah), []);
 
-  assert.equal(c.baris, 5);
   assert.equal(c.masalah.length, 5); // NISN, judul, pendekatan, tanggal, skor
 });
 

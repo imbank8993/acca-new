@@ -53,7 +53,7 @@ export default function ImporModal({
     setError('');
     try {
       const [rubrik, roster] = await Promise.all([getRubrik(jenis.rubrik_aktif.id), muatRoster()]);
-      unduhTemplate(rubrik, jenis.nama, roster);
+      await unduhTemplate(rubrik, jenis.nama, roster);
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -117,7 +117,7 @@ export default function ImporModal({
       <ModalBody>
         <div className="kir-fields">
           <div className="kir-impor-langkah">
-            <ModalField label="1. Unduh template" hint="Unduh saat masih online. Template berisi rubrik, daftar siswa, dan petunjuk pengisian.">
+            <ModalField label="1. Unduh template" hint="Unduh saat masih online. Tiap lembar berbentuk form penilaian lengkap dengan rubrik; nilai langsung terhitung di Excel.">
               <div className="kir-impor-row">
                 {jenisAktif.length > 1 && (
                   <select value={jenis?.id || ''} onChange={(e) => setJenisId(e.target.value)}>
@@ -131,7 +131,7 @@ export default function ImporModal({
             </ModalField>
           </div>
 
-          <ModalField label="2. Unggah hasil" hint="File .xlsx dari template yang sudah diisi, maksimal 200 baris.">
+          <ModalField label="2. Unggah hasil" hint="File .xlsx dari template yang sudah diisi. Lembar form yang kosong diabaikan.">
             <ModalFileInput files={files} onPick={pilihFile} accept=".xlsx" disabled={busy} placeholder="Pilih file Excel atau seret ke sini" />
           </ModalField>
 
@@ -140,14 +140,14 @@ export default function ImporModal({
           {baca && (
             <div className="kir-impor-pratinjau">
               <p className="kir-muted kir-small">
-                Rubrik versi {baca.versi} | {baca.baris.length} baris | {valid.length} siap diimpor
+                Rubrik versi {baca.versi} | {baca.baris.length} lembar terisi | {valid.length} siap diimpor
                 {baca.baris.length - valid.length > 0 ? ` | ${baca.baris.length - valid.length} bermasalah dan dilewati` : ''}
               </p>
               <div className="kir-table-wrap kir-impor-tabel">
                 <table className="kir-table">
                   <thead>
                     <tr>
-                      <th className="kir-num">Baris</th>
+                      <th>Lembar</th>
                       <th>Siswa</th>
                       <th>Judul</th>
                       <th>Keterangan</th>
@@ -159,7 +159,7 @@ export default function ImporModal({
                       const okS = okServer.get(b.baris);
                       return (
                         <tr key={b.baris}>
-                          <td className="kir-num kir-muted">{b.baris}</td>
+                          <td className="kir-nowrap kir-muted">{b.lembar}</td>
                           <td>{b.nama.join(', ') || '-'}</td>
                           <td><div className="kir-judul">{b.judul || '-'}</div></td>
                           <td>
