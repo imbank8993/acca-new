@@ -8,11 +8,11 @@ type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE';
 async function forward(request: NextRequest, context: Context, method: Method) {
   const { path } = await context.params;
   const valid =
-    (path.length === 1 && ['opsi', 'siswa', 'penilaian', 'rubrik'].includes(path[0])) ||
-    (path.length === 2 && ['penilaian', 'rubrik'].includes(path[0])) ||
+    (path.length === 1 && ['jenis', 'siswa', 'penilaian', 'rubrik'].includes(path[0])) ||
+    (path.length === 2 && ['jenis', 'penilaian', 'rubrik'].includes(path[0])) ||
     (path.length === 3 && path[0] === 'rubrik' && path[2] === 'aktifkan');
   if (!valid) return NextResponse.json({ ok: false, error: 'Rute tidak valid' }, { status: 404 });
-  const withBody = method === 'POST' || (method === 'PATCH' && path[0] === 'penilaian');
+  const withBody = method === 'POST' || (method === 'PATCH' && ['penilaian', 'jenis'].includes(path[0]));
   const body = withBody ? await request.json().catch(() => null) : undefined;
   if (withBody && !body) return NextResponse.json({ ok: false, error: 'JSON tidak valid' }, { status: 400 });
   return proxy(request, `/kir/${path.map(encodeURIComponent).join('/')}${method === 'GET' ? request.nextUrl.search : ''}`, {

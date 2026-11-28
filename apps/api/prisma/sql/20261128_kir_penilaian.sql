@@ -10,7 +10,9 @@ CREATE TABLE IF NOT EXISTS public.kir_rubrik (
   dibuat_oleh text NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now()
 );
-CREATE UNIQUE INDEX IF NOT EXISTS kir_rubrik_satu_aktif ON public.kir_rubrik(aktif) WHERE aktif;
+-- Batas "satu versi aktif" kini per jenis penilaian (lihat 20261129_kir_jenis.sql).
+-- Jangan membuat ulang indeks global di sini: berkas ini dijalankan di setiap deploy
+-- dan indeks global akan gagal begitu ada lebih dari satu jenis dengan rubrik aktif.
 
 CREATE TABLE IF NOT EXISTS public.kir_penilaian (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

@@ -9,13 +9,15 @@ import { KirService } from './kir.service';
 export class KirController {
   constructor(private readonly service: KirService) {}
 
-  @Get('rubrik') rubrik() { return this.service.rubrik(); }
-  @Get('rubrik/riwayat') riwayat() { return this.service.riwayatRubrik(); }
+  @Get('jenis') jenis(@Req() req: any) { return this.service.daftarJenis(req.user); }
+  @Post('jenis') buatJenis(@Body() body: any, @Req() req: any) { return this.service.buatJenis(body, req.user); }
+  @Patch('jenis/:id') ubahJenis(@Param('id') id: string, @Body() body: any, @Req() req: any) { return this.service.ubahJenis(id, body, req.user); }
+  @Get('rubrik') rubrik(@Query('jenis_id') jenisId: string) { return this.service.rubrik(undefined, jenisId); }
+  @Get('rubrik/riwayat') riwayat(@Query('jenis_id') jenisId: string) { return this.service.riwayatRubrik(jenisId); }
   @Get('rubrik/:id') rubrikVersi(@Param('id') id: string) { return this.service.rubrik(id); }
   @Post('rubrik') simpanRubrik(@Body() body: any, @Req() req: any) { return this.service.simpanRubrik(body, req.user); }
   @Patch('rubrik/:id/aktifkan') aktifkanRubrik(@Param('id') id: string, @Req() req: any) { return this.service.aktifkanRubrik(id, req.user); }
-  @Get('opsi') opsi() { return this.service.opsi(); }
-  @Get('siswa') siswa(@Query() query: any) { return this.service.siswa(query); }
+  @Get('siswa') siswa() { return this.service.siswa(); }
   @Get('penilaian') list(@Query() query: any, @Req() req: any) { return this.service.list(query, req.user); }
   @Get('penilaian/:id') detail(@Param('id') id: string, @Req() req: any) { return this.service.detail(id, req.user); }
   @Post('penilaian') create(@Body() body: any, @Req() req: any) { return this.service.create(body, req.user); }

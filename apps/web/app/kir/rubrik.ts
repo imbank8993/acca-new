@@ -29,6 +29,7 @@ export type {
 } from '@acca/shared';
 
 export type RubrikVersi = {
+  jenis_id: string;
   id: string;
   versi: number;
   data: RubrikData;

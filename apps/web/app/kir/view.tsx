@@ -27,16 +27,24 @@ import RubrikEditor from './rubrik-editor';
 import { errorMessage, kirApi } from './api';
 import './kir.css';
 
-type Anggota = { nisn: string; nama: string };
+export type Siswa = { nisn: string; nama: string; kelas: string };
+
+export type Jenis = {
+  id: string;
+  nama: string;
+  aktif: boolean;
+  urutan: number;
+  rubrik_aktif: { id: string; versi: number } | null;
+};
 
 export type Penilaian = {
   id: string;
   rubrik_id: string;
-  rubrik?: { versi: number };
+  rubrik?: { versi: number; jenis_id: string; jenis: { nama: string } };
   tahun_ajaran: string | null;
   semester: string | null;
   kelas: string;
-  anggota: Anggota[];
+  anggota: Siswa[];
   judul: string;
   bidang: string | null;
   pendekatan: KirPendekatan;
@@ -59,8 +67,7 @@ export type Penilaian = {
 
 type FormState = {
   id?: string;
-  kelas: string;
-  anggota: Anggota[];
+  anggota: Siswa[];
   judul: string;
   bidang: string;
   pendekatan: KirPendekatan;
@@ -72,13 +79,14 @@ type FormState = {
   saran: string;
 };
 
+const MAKS_ANGGOTA = 6;
+
 const today = () => {
   const d = new Date();
   return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 };
 
 const emptyForm = (): FormState => ({
-  kelas: '',
   anggota: [],
   judul: '',
   bidang: '',
@@ -95,10 +103,12 @@ const formatTanggal = (v: string | null) =>
   v ? new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium' }).format(new Date(v)) : '—';
 const nilaiText = (v: string | number | null) =>
   v == null ? '—' : Number(v).toLocaleString('id-ID', { maximumFractionDigits: 2 });
+const urutKelas = (a: string, b: string) => a.localeCompare(b, 'id', { numeric: true });
 
 /** Warna kategori menurut urutannya di rubrik (teratas = terbaik). */
 const kategoriClass = (rubrik: RubrikVersi | undefined, k: string | null) => {
-  if (!k || !rubrik) return '';
+  if (!k) return '';
+  if (!rubrik) return 'b';
   const idx = rubrik.data.kategori.findIndex((x) => x.label === k);
   const n = rubrik.data.kategori.length;
   if (idx < 0) return 'b';
@@ -116,38 +126,33 @@ export default function KirView({ user }: { user: { roles?: string[]; role?: str
 
   const [tab, setTab] = useState<TabKey>('penilaian');
   const [rows, setRows] = useState<Penilaian[]>([]);
-  const [kelasList, setKelasList] = useState<string[]>([]);
-  const [tahun, setTahun] = useState<{ tahun_ajaran: string | null; semester: string | null }>({ tahun_ajaran: null, semester: null });
-  const [rubrikAktif, setRubrikAktif] = useState<RubrikVersi | null>(null);
+  const [jenis, setJenis] = useState<Jenis[]>([]);
   const cache = useRef(new Map<string, RubrikVersi>());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
+  const [jenisFilter, setJenisFilter] = useState('');
   const [kelasFilter, setKelasFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [search, setSearch] = useState('');
 
-  const [form, setForm] = useState<{ state: FormState; rubrik: RubrikVersi } | null>(null);
+  const [form, setForm] = useState<{ state: FormState; rubrik: RubrikVersi; jenis: Jenis } | null>(null);
 
-  const ingat = (r: RubrikVersi) => {
-    cache.current.set(r.id, r);
-    return r;
-  };
   const getRubrik = useCallback(async (id: string) => {
     const hit = cache.current.get(id);
     if (hit) return hit;
-    return ingat(await kirApi(`rubrik/${id}`));
+    const r: RubrikVersi = await kirApi(`rubrik/${id}`);
+    cache.current.set(r.id, r);
+    return r;
   }, []);
 
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
-      const [list, opsi, rubrik] = await Promise.all([kirApi('penilaian'), kirApi('opsi'), kirApi('rubrik')]);
+      const [list, daftarJenis] = await Promise.all([kirApi('penilaian'), kirApi('jenis')]);
       setRows(list);
-      setKelasList(opsi.kelas || []);
-      setTahun({ tahun_ajaran: opsi.tahun_ajaran, semester: opsi.semester });
-      setRubrikAktif(ingat(rubrik));
+      setJenis(daftarJenis);
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -159,18 +164,25 @@ export default function KirView({ user }: { user: { roles?: string[]; role?: str
     refresh();
   }, [refresh]);
 
+  const jenisAktif = jenis.filter((j) => j.aktif && j.rubrik_aktif);
+  const kelasOpsi = useMemo(
+    () => [...new Set(rows.flatMap((r) => r.kelas.split(', ')))].filter(Boolean).sort(urutKelas),
+    [rows]
+  );
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return rows.filter(
       (r) =>
-        (!kelasFilter || r.kelas === kelasFilter) &&
+        (!jenisFilter || r.rubrik?.jenis_id === jenisFilter) &&
+        (!kelasFilter || r.kelas.split(', ').includes(kelasFilter)) &&
         (!statusFilter || r.status === statusFilter) &&
         (!q ||
           r.judul.toLowerCase().includes(q) ||
           (r.bidang || '').toLowerCase().includes(q) ||
           r.anggota.some((a) => a.nama.toLowerCase().includes(q) || a.nisn.includes(q)))
     );
-  }, [rows, kelasFilter, statusFilter, search]);
+  }, [rows, jenisFilter, kelasFilter, statusFilter, search]);
 
   const selesai = rows.filter((r) => r.status === 'Selesai');
   const rataRata = selesai.length
@@ -182,15 +194,18 @@ export default function KirView({ user }: { user: { roles?: string[]; role?: str
     setNotice('');
     try {
       if (!row) {
-        if (!rubrikAktif) return;
-        return setForm({ state: emptyForm(), rubrik: rubrikAktif });
+        const j = jenisAktif.find((x) => x.id === jenisFilter) || jenisAktif[0];
+        if (!j?.rubrik_aktif) return setError('Belum ada jenis penilaian aktif. Hubungi admin.');
+        return setForm({ state: emptyForm(), rubrik: await getRubrik(j.rubrik_aktif.id), jenis: j });
       }
       const rubrik = await getRubrik(row.rubrik_id);
+      const j = jenis.find((x) => x.id === rubrik.jenis_id);
+      if (!j) return setError('Jenis penilaian untuk data ini tidak ditemukan.');
       setForm({
         rubrik,
+        jenis: j,
         state: {
           id: row.id,
-          kelas: row.kelas,
           anggota: row.anggota,
           judul: row.judul,
           bidang: row.bidang || '',
@@ -236,13 +251,14 @@ export default function KirView({ user }: { user: { roles?: string[]; role?: str
     }
   };
 
-  if (form && rubrikAktif) {
+  if (form) {
     return (
       <KirForm
         initial={form.state}
         rubrik={form.rubrik}
-        rubrikAktif={rubrikAktif}
-        kelasList={kelasList}
+        jenis={form.jenis}
+        jenisAktif={jenisAktif}
+        getRubrik={getRubrik}
         penilai={user?.nama || ''}
         onCancel={() => setForm(null)}
         onSaved={async (msg) => {
@@ -256,28 +272,17 @@ export default function KirView({ user }: { user: { roles?: string[]; role?: str
 
   const tabs: TabItem<TabKey>[] = [
     { key: 'penilaian', label: 'Penilaian', icon: 'journal-check', badge: rows.length || undefined },
-    { key: 'rubrik', label: 'Rubrik', icon: 'list-check', hint: rubrikAktif ? `Versi ${rubrikAktif.versi}` : undefined },
+    { key: 'rubrik', label: 'Rubrik', icon: 'list-check', hint: `${jenis.length} jenis penilaian` },
   ];
 
   return (
     <div className="kir-page">
       {tab === 'penilaian' && (
         <>
-          <DesktopFab label="Nilai Proposal" icon="plus-lg" onClick={() => openForm()} />
-          <MobileFab label="Nilai Proposal" icon="plus-lg" onClick={() => openForm()} />
+          <DesktopFab label="Nilai Siswa" icon="plus-lg" onClick={() => openForm()} />
+          <MobileFab label="Nilai Siswa" icon="plus-lg" onClick={() => openForm()} />
         </>
       )}
-
-      <header className="kir-head">
-        <div>
-          <h1>Penilaian Proposal KIR</h1>
-          <p>
-            Karya Ilmiah Remaja · Performance Assessment
-            {tahun.tahun_ajaran ? ` · TA ${tahun.tahun_ajaran}${tahun.semester ? ` ${tahun.semester}` : ''}` : ''}
-            {rubrikAktif ? ` · Rubrik versi ${rubrikAktif.versi}` : ''}
-          </p>
-        </div>
-      </header>
 
       {isAdmin && <Tab<TabKey> tabs={tabs} activeTab={tab} onChange={setTab} ariaLabel="Navigasi KIR" variant="slider" />}
 
@@ -295,18 +300,13 @@ export default function KirView({ user }: { user: { roles?: string[]; role?: str
       )}
 
       {tab === 'rubrik' && isAdmin ? (
-        rubrikAktif ? (
-          <RubrikEditor
-            rubrikAktif={rubrikAktif}
-            onChanged={async (r, msg) => {
-              setRubrikAktif(ingat(r));
-              setNotice(msg);
-              await refresh();
-            }}
-          />
-        ) : (
-          <div className="kir-card kir-loading"><Spinner variant="buble" size={28} /></div>
-        )
+        <RubrikEditor
+          jenis={jenis}
+          onChanged={async (msg) => {
+            setNotice(msg);
+            await refresh();
+          }}
+        />
       ) : (
         <>
           <div className="kir-stats">
@@ -328,12 +328,21 @@ export default function KirView({ user }: { user: { roles?: string[]; role?: str
           </div>
 
           <FilterToolbar>
+            {jenis.length > 1 && (
+              <FilterSelect
+                label="Jenis"
+                icon="journal-text"
+                value={jenisFilter}
+                onChange={setJenisFilter}
+                options={[{ value: '', label: 'Semua Jenis' }, ...jenis.map((j) => ({ value: j.id, label: j.nama }))]}
+              />
+            )}
             <FilterSelect
               label="Kelas"
               icon="people"
               value={kelasFilter}
               onChange={setKelasFilter}
-              options={[{ value: '', label: 'Semua Kelas' }, ...[...new Set([...kelasList, ...rows.map((r) => r.kelas)])].sort().map((k) => ({ value: k, label: k }))]}
+              options={[{ value: '', label: 'Semua Kelas' }, ...kelasOpsi.map((k) => ({ value: k, label: k }))]}
             />
             <FilterSelect
               label="Status"
@@ -358,9 +367,9 @@ export default function KirView({ user }: { user: { roles?: string[]; role?: str
                   <thead>
                     <tr>
                       <th style={{ width: 45, textAlign: 'center' }}>No</th>
-                      <th>Siswa / Kelompok</th>
-                      <th>Judul Proposal</th>
-                      <th>Pendekatan</th>
+                      <th>Siswa</th>
+                      <th>Judul</th>
+                      <th>Jenis</th>
                       <th>Status</th>
                       <th style={{ textAlign: 'center' }}>Skor</th>
                       <th style={{ textAlign: 'center' }}>Nilai</th>
@@ -378,15 +387,16 @@ export default function KirView({ user }: { user: { roles?: string[]; role?: str
                         </td>
                         <td>
                           <div className="kir-judul" title={r.judul}>{r.judul}</div>
-                          <div className="kir-sub">
-                            {r.bidang ? `${r.bidang} · ` : ''}Rubrik v{r.rubrik?.versi ?? '?'}
-                          </div>
+                          <div className="kir-sub">{r.bidang ? `${r.bidang} · ` : ''}{r.pendekatan}</div>
                         </td>
-                        <td>{r.pendekatan}</td>
+                        <td>
+                          <div className="kir-title">{r.rubrik?.jenis.nama ?? '—'}</div>
+                          <div className="kir-sub">Rubrik v{r.rubrik?.versi ?? '?'}</div>
+                        </td>
                         <td><span className={`kir-badge ${r.status === 'Selesai' ? 'done' : 'draft'}`}>{r.status}</span></td>
                         <td style={{ textAlign: 'center' }}>{r.total ?? '—'}<span className="kir-sub"> / {r.skor_maks}</span></td>
                         <td style={{ textAlign: 'center' }}><strong>{nilaiText(r.nilai_akhir)}</strong></td>
-                        <td>{r.kategori ? <span className={`kir-kat ${kategoriClass(cache.current.get(r.rubrik_id) || rubrikAktif || undefined, r.kategori)}`}>{r.kategori}</span> : '—'}</td>
+                        <td>{r.kategori ? <span className={`kir-kat ${kategoriClass(cache.current.get(r.rubrik_id), r.kategori)}`}>{r.kategori}</span> : '—'}</td>
                         <td>
                           <ActionGroup align="center">
                             <ActionButton action="edit" tooltip="Ubah Penilaian" onClick={() => openForm(r)} />
@@ -402,7 +412,7 @@ export default function KirView({ user }: { user: { roles?: string[]; role?: str
                           <div className="kir-empty">
                             <i className="bi bi-journal-richtext" />
                             <h4>Belum ada penilaian</h4>
-                            <p>Klik &ldquo;Nilai Proposal&rdquo; untuk mulai menilai proposal KIR siswa.</p>
+                            <p>Klik &ldquo;Nilai Siswa&rdquo; untuk mulai menilai KIR siswa.</p>
                           </div>
                         </td>
                       </tr>
@@ -418,51 +428,121 @@ export default function KirView({ user }: { user: { roles?: string[]; role?: str
   );
 }
 
+/* ============================== PILIH SISWA ============================== */
+
+let rosterCache: Promise<Siswa[]> | null = null;
+const muatRoster = () => {
+  rosterCache ??= kirApi('siswa').catch((e) => {
+    rosterCache = null;
+    throw e;
+  });
+  return rosterCache;
+};
+
+function PilihSiswa({ value, onChange }: { value: Siswa[]; onChange: (v: Siswa[]) => void }) {
+  const [roster, setRoster] = useState<Siswa[] | null>(null);
+  const [error, setError] = useState('');
+  const [q, setQ] = useState('');
+
+  useEffect(() => {
+    let alive = true;
+    muatRoster()
+      .then((d) => alive && setRoster(d))
+      .catch((e) => alive && setError(errorMessage(e)));
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const dipilih = new Set(value.map((v) => v.nisn));
+  const kata = q.trim().toLowerCase();
+  const hasil = (roster || []).filter(
+    (s) => !kata || s.nama.toLowerCase().includes(kata) || s.nisn.includes(kata) || s.kelas.toLowerCase().includes(kata)
+  );
+  const tampil = hasil.slice(0, 100);
+
+  const toggle = (s: Siswa) => {
+    if (dipilih.has(s.nisn)) onChange(value.filter((v) => v.nisn !== s.nisn));
+    else if (value.length < MAKS_ANGGOTA) onChange([...value, s]);
+  };
+
+  return (
+    <div className="kir-siswa">
+      {value.length > 0 && (
+        <div className="kir-selected">
+          {value.map((a, i) => (
+            <span key={a.nisn}>
+              {i + 1}. {a.nama} <em>{a.kelas}</em>
+              <button type="button" onClick={() => toggle(a)} aria-label={`Hapus ${a.nama}`}>×</button>
+            </span>
+          ))}
+        </div>
+      )}
+      <div className="kir-siswa-search">
+        <i className="bi bi-search" />
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Ketik nama siswa, NISN, atau kelas" />
+      </div>
+      {error ? (
+        <small className="kir-hint">{error}</small>
+      ) : !roster ? (
+        <div className="kir-loading small"><Spinner variant="buble" size={20} /></div>
+      ) : (
+        <div className="kir-siswa-list">
+          {tampil.map((s) => {
+            const on = dipilih.has(s.nisn);
+            return (
+              <label key={s.nisn} className={on ? 'on' : ''}>
+                <input type="checkbox" checked={on} onChange={() => toggle(s)} disabled={!on && value.length >= MAKS_ANGGOTA} />
+                <span>{s.nama}</span>
+                <small>{s.kelas}</small>
+              </label>
+            );
+          })}
+          {!tampil.length && <small className="kir-hint kir-siswa-empty">Siswa tidak ditemukan.</small>}
+          {hasil.length > tampil.length && (
+            <small className="kir-hint kir-siswa-empty">Menampilkan 100 dari {hasil.length} siswa — ketik untuk mempersempit.</small>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /* ============================== FORM PENILAIAN ============================== */
 
 function KirForm({
   initial,
   rubrik: rubrikAwal,
-  rubrikAktif,
-  kelasList,
+  jenis: jenisAwal,
+  jenisAktif,
+  getRubrik,
   penilai,
   onCancel,
   onSaved,
 }: {
   initial: FormState;
   rubrik: RubrikVersi;
-  rubrikAktif: RubrikVersi;
-  kelasList: string[];
+  jenis: Jenis;
+  jenisAktif: Jenis[];
+  getRubrik: (id: string) => Promise<RubrikVersi>;
   penilai: string;
   onCancel: () => void;
   onSaved: (msg: string) => void;
 }) {
   const [f, setF] = useState<FormState>(initial);
   const [rubrik, setRubrik] = useState<RubrikVersi>(rubrikAwal);
+  const [jenis, setJenis] = useState<Jenis>(jenisAwal);
   const [pindahRubrik, setPindahRubrik] = useState(false);
-  const [siswa, setSiswa] = useState<Anggota[]>([]);
-  const [siswaLoading, setSiswaLoading] = useState(false);
-  const [siswaSearch, setSiswaSearch] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-
-  useEffect(() => {
-    if (!f.kelas) return setSiswa([]);
-    let alive = true;
-    setSiswaLoading(true);
-    kirApi(`siswa?kelas=${encodeURIComponent(f.kelas)}`)
-      .then((d) => alive && setSiswa(d))
-      .catch((e) => alive && setError(errorMessage(e)))
-      .finally(() => alive && setSiswaLoading(false));
-    return () => {
-      alive = false;
-    };
-  }, [f.kelas]);
 
   const data = rubrik.data;
   const daftar = useMemo(() => kirDaftarIndikator(data), [data]);
   const hasil = useMemo(() => kirHitung(data, f.pendekatan, f.skor, f.skor_campuran, false), [data, f.pendekatan, f.skor, f.skor_campuran]);
   const adaVarian = daftar.some((d) => d.varian);
+  const adaSkor = Object.values(f.skor).some((v) => typeof v === 'number') || Object.keys(f.skor_campuran).length > 0;
+  const versiAktif = jenis.rubrik_aktif;
+  const kelas = [...new Set(f.anggota.map((a) => a.kelas))].sort(urutKelas).join(', ');
 
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) => setF((p) => ({ ...p, [key]: value }));
   const setSkor = (no: number, v: number) => setF((p) => ({ ...p, skor: { ...p.skor, [no]: p.skor[no] === v ? undefined : v } }));
@@ -474,16 +554,32 @@ function KirForm({
       return { ...p, skor_campuran: { ...p.skor_campuran, [no]: row } };
     });
 
-  const toggleSiswa = (s: Anggota) =>
-    setF((p) => {
-      const ada = p.anggota.some((a) => a.nisn === s.nisn);
-      if (!ada && p.anggota.length >= 6) return p;
-      return { ...p, anggota: ada ? p.anggota.filter((a) => a.nisn !== s.nisn) : [...p.anggota, s] };
-    });
+  const gantiJenis = async (j: Jenis) => {
+    if (j.id === jenis.id || !j.rubrik_aktif) return;
+    if (adaSkor) {
+      const res = await Swal.fire({
+        title: `Ganti ke "${j.nama}"?`,
+        text: 'Rubriknya berbeda, jadi skor yang sudah diisi akan dikosongkan.',
+        icon: 'question',
+        showCancelButton: true,
+        confirmButtonText: 'Ganti',
+        cancelButtonText: 'Batal',
+      });
+      if (!res.isConfirmed) return;
+    }
+    try {
+      setRubrik(await getRubrik(j.rubrik_aktif.id));
+      setJenis(j);
+      setF((p) => ({ ...p, skor: {}, skor_campuran: {} }));
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  };
 
   const pakaiRubrikAktif = async () => {
+    if (!versiAktif) return;
     const res = await Swal.fire({
-      title: `Pindah ke rubrik versi ${rubrikAktif.versi}?`,
+      title: `Pindah ke rubrik versi ${versiAktif.versi}?`,
       text: 'Semua skor indikator akan dikosongkan dan perlu dinilai ulang. Identitas dan umpan balik tetap.',
       icon: 'question',
       showCancelButton: true,
@@ -491,15 +587,19 @@ function KirForm({
       cancelButtonText: 'Batal',
     });
     if (!res.isConfirmed) return;
-    setRubrik(rubrikAktif);
-    setPindahRubrik(true);
-    setF((p) => ({ ...p, skor: {}, skor_campuran: {} }));
+    try {
+      setRubrik(await getRubrik(versiAktif.id));
+      setPindahRubrik(true);
+      setF((p) => ({ ...p, skor: {}, skor_campuran: {} }));
+    } catch (e) {
+      setError(errorMessage(e));
+    }
   };
 
   const save = async (status: 'Draf' | 'Selesai') => {
     setError('');
-    if (!f.kelas || !f.anggota.length || !f.judul.trim()) {
-      setError('Lengkapi kelas, siswa, dan judul proposal terlebih dahulu.');
+    if (!f.anggota.length || !f.judul.trim()) {
+      setError('Pilih siswa dan isi judul terlebih dahulu.');
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
@@ -512,8 +612,8 @@ function KirForm({
       const skor: Record<string, number> = {};
       for (const [k, v] of Object.entries(f.skor)) if (typeof v === 'number') skor[k] = v;
       const body = {
-        kelas: f.kelas,
-        anggota: f.anggota,
+        jenis_id: jenis.id,
+        anggota: f.anggota.map((a) => ({ nisn: a.nisn })),
         judul: f.judul,
         bidang: f.bidang,
         pendekatan: f.pendekatan,
@@ -536,10 +636,6 @@ function KirForm({
     }
   };
 
-  const siswaTampil = siswa.filter(
-    (s) => !siswaSearch.trim() || s.nama.toLowerCase().includes(siswaSearch.toLowerCase()) || s.nisn.includes(siswaSearch)
-  );
-
   return (
     <div className="kir-page kir-form">
       <header className="kir-head">
@@ -547,17 +643,17 @@ function KirForm({
           <i className="bi bi-arrow-left" />
         </button>
         <div>
-          <h1>{f.id ? 'Ubah Penilaian Proposal' : 'Penilaian Proposal KIR'}</h1>
-          <p>{data.petunjuk || 'Berikan skor 1–4 pada setiap indikator sesuai deskriptor yang paling mendekati kinerja siswa.'}</p>
+          <h1>{f.id ? `Ubah Penilaian · ${jenis.nama}` : `Penilaian ${jenis.nama}`}</h1>
+          {data.petunjuk && <p>{data.petunjuk}</p>}
         </div>
       </header>
 
-      {f.id && rubrik.id !== rubrikAktif.id && (
+      {f.id && versiAktif && rubrik.id !== versiAktif.id && (
         <div className="kir-alert info">
           <span>
-            Penilaian ini memakai <b>rubrik versi {rubrik.versi}</b>. Rubrik aktif saat ini versi {rubrikAktif.versi}.
+            Penilaian ini memakai <b>rubrik versi {rubrik.versi}</b>. Rubrik aktif {jenis.nama} saat ini versi {versiAktif.versi}.
           </span>
-          <Button variant="outline" size="sm" onClick={pakaiRubrikAktif}>Pakai versi {rubrikAktif.versi}</Button>
+          <Button variant="outline" size="sm" onClick={pakaiRubrikAktif}>Pakai versi {versiAktif.versi}</Button>
         </div>
       )}
 
@@ -572,31 +668,34 @@ function KirForm({
       <section className="kir-card kir-section">
         <h2>Identitas</h2>
         <div className="kir-grid">
-          <label className="kir-field">
-            <span>Kelas <b>*</b></span>
-            <select value={f.kelas} onChange={(e) => setF((p) => ({ ...p, kelas: e.target.value, anggota: p.kelas === e.target.value ? p.anggota : [] }))}>
-              <option value="">— Pilih kelas —</option>
-              {[...new Set([...kelasList, ...(f.kelas ? [f.kelas] : [])])].map((k) => (
-                <option key={k} value={k}>{k}</option>
-              ))}
-            </select>
-          </label>
-          <label className="kir-field">
-            <span>Hari / tanggal penilaian</span>
-            <input type="date" value={f.tanggal_penilaian} onChange={(e) => set('tanggal_penilaian', e.target.value)} />
-          </label>
+          {!f.id && jenisAktif.length > 1 && (
+            <div className="kir-field kir-span2">
+              <span>Jenis penilaian <b>*</b></span>
+              <div className="kir-chips" role="radiogroup">
+                {jenisAktif.map((j) => (
+                  <button key={j.id} type="button" role="radio" aria-checked={jenis.id === j.id} className={jenis.id === j.id ? 'on' : ''} onClick={() => gantiJenis(j)}>
+                    {j.nama}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          <div className="kir-field kir-span2">
+            <span>Nama siswa <b>*</b> <em>({f.anggota.length}/{MAKS_ANGGOTA} dipilih{kelas ? ` · ${kelas}` : ''})</em></span>
+            <PilihSiswa value={f.anggota} onChange={(v) => set('anggota', v)} />
+          </div>
           <label className="kir-field kir-span2">
-            <span>Judul proposal <b>*</b></span>
-            <textarea rows={2} maxLength={500} value={f.judul} onChange={(e) => set('judul', e.target.value)} placeholder="Tulis judul proposal penelitian" />
+            <span>Judul <b>*</b></span>
+            <textarea rows={2} maxLength={500} value={f.judul} onChange={(e) => set('judul', e.target.value)} placeholder="Tulis judul penelitian" />
           </label>
           <label className="kir-field">
             <span>Bidang penelitian</span>
             <input maxLength={120} value={f.bidang} onChange={(e) => set('bidang', e.target.value)} placeholder="Contoh: Biologi, Sosial, Teknologi" />
           </label>
-          <div className="kir-field">
-            <span>Nama penilai</span>
-            <input value={penilai} readOnly disabled />
-          </div>
+          <label className="kir-field">
+            <span>Hari / tanggal penilaian</span>
+            <input type="date" value={f.tanggal_penilaian} onChange={(e) => set('tanggal_penilaian', e.target.value)} />
+          </label>
           <div className="kir-field kir-span2">
             <span>Pendekatan penelitian <b>*</b></span>
             <div className="kir-chips" role="radiogroup">
@@ -610,40 +709,9 @@ function KirForm({
               <small className="kir-hint">Indikator dengan deskriptor per pendekatan dinilai pada tiap deskriptor yang relevan; skornya rata-rata yang dibulatkan.</small>
             )}
           </div>
-          <div className="kir-field kir-span2">
-            <span>Nama siswa / kelompok <b>*</b> <em>({f.anggota.length}/6 dipilih)</em></span>
-            {f.anggota.length > 0 && (
-              <div className="kir-selected">
-                {f.anggota.map((a, i) => (
-                  <span key={a.nisn}>
-                    {i + 1}. {a.nama}
-                    <button type="button" onClick={() => toggleSiswa(a)} aria-label={`Hapus ${a.nama}`}>×</button>
-                  </span>
-                ))}
-              </div>
-            )}
-            {!f.kelas ? (
-              <small className="kir-hint">Pilih kelas untuk menampilkan daftar siswa.</small>
-            ) : siswaLoading ? (
-              <div className="kir-loading small"><Spinner variant="buble" size={20} /></div>
-            ) : (
-              <div className="kir-siswa">
-                <input value={siswaSearch} onChange={(e) => setSiswaSearch(e.target.value)} placeholder="Cari nama atau NISN" />
-                <div className="kir-siswa-list">
-                  {siswaTampil.map((s) => {
-                    const on = f.anggota.some((a) => a.nisn === s.nisn);
-                    return (
-                      <label key={s.nisn} className={on ? 'on' : ''}>
-                        <input type="checkbox" checked={on} onChange={() => toggleSiswa(s)} disabled={!on && f.anggota.length >= 6} />
-                        <span>{s.nama}</span>
-                        <small>{s.nisn}</small>
-                      </label>
-                    );
-                  })}
-                  {!siswaTampil.length && <small className="kir-hint">Tidak ada siswa.</small>}
-                </div>
-              </div>
-            )}
+          <div className="kir-field">
+            <span>Nama penilai</span>
+            <input value={penilai} readOnly disabled />
           </div>
         </div>
       </section>
@@ -684,7 +752,7 @@ function KirForm({
         <h2>Catatan dan Umpan Balik</h2>
         <div className="kir-grid">
           <label className="kir-field kir-span2">
-            <span>Kekuatan proposal</span>
+            <span>Kekuatan</span>
             <textarea rows={3} maxLength={4000} value={f.kekuatan} onChange={(e) => set('kekuatan', e.target.value)} />
           </label>
           <label className="kir-field kir-span2">
@@ -785,7 +853,7 @@ function IndikatorRow({
                 className={`kir-level ${skor === s ? `on s${s}` : ''}`}
                 onClick={() => onSkor(s)}
               >
-                <span className="kir-level-score">{s} <em>{level[idx]}</em></span>
+                <span className="kir-level-score"><b>{s}</b><em>{level[idx]}</em></span>
                 <span className="kir-level-text">{deskriptor[idx]}</span>
               </button>
             ))}

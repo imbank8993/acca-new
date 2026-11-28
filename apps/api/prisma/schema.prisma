@@ -4772,9 +4772,23 @@ model inventory_loans {
   @@schema("public")
 }
 
+model kir_jenis {
+  id          String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  nama        String
+  aktif       Boolean      @default(true)
+  urutan      Int          @default(0)
+  dibuat_oleh String       @default("Sistem")
+  created_at  DateTime     @default(now()) @db.Timestamptz(6)
+  rubrik      kir_rubrik[]
+
+  @@schema("public")
+}
+
 model kir_rubrik {
   id          String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  versi       Int             @unique
+  jenis_id    String          @db.Uuid
+  jenis       kir_jenis       @relation(fields: [jenis_id], references: [id])
+  versi       Int
   data        Json
   aktif       Boolean         @default(false)
   catatan     String?
@@ -4782,6 +4796,7 @@ model kir_rubrik {
   created_at  DateTime        @default(now()) @db.Timestamptz(6)
   penilaian   kir_penilaian[]
 
+  @@unique([jenis_id, versi], map: "kir_rubrik_jenis_versi")
   @@schema("public")
 }
 

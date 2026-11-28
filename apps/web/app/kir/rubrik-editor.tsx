@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Swal from 'sweetalert2';
 import { Button } from '@/components/ui/Button';
+import { Spinner } from '@/components/ui/Spinner';
 import {
   KIR_LABEL_VARIAN,
   KIR_VARIAN,
@@ -17,6 +18,7 @@ import {
   type RubrikVersi,
 } from './rubrik';
 import { errorMessage, kirApi } from './api';
+import type { Jenis } from './view';
 
 const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v));
 const kosong = (): KirDeskriptor => ['', '', '', ''];
@@ -30,12 +32,14 @@ const geser = <T,>(arr: T[], i: number, d: -1 | 1) => {
 const formatWaktu = (v: string) =>
   new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(v));
 
-export default function RubrikEditor({
+function EditorRubrik({
   rubrikAktif,
+  jenisNama,
   onChanged,
 }: {
   rubrikAktif: RubrikVersi;
-  onChanged: (r: RubrikVersi, msg: string) => void;
+  jenisNama: string;
+  onChanged: (msg: string) => void;
 }) {
   const [draft, setDraft] = useState<RubrikData>(() => clone(rubrikAktif.data));
   const [catatan, setCatatan] = useState('');
@@ -48,8 +52,8 @@ export default function RubrikEditor({
   }, [rubrikAktif]);
 
   const muatRiwayat = useCallback(() => {
-    kirApi('rubrik/riwayat').then(setRiwayat).catch((e) => setError(errorMessage(e)));
-  }, []);
+    kirApi(`rubrik/riwayat?jenis_id=${rubrikAktif.jenis_id}`).then(setRiwayat).catch((e) => setError(errorMessage(e)));
+  }, [rubrikAktif.jenis_id]);
   useEffect(() => {
     muatRiwayat();
   }, [muatRiwayat, rubrikAktif.id]);
@@ -111,9 +115,9 @@ export default function RubrikEditor({
     if (!res.isConfirmed) return;
     setBusy(true);
     try {
-      const saved = await kirApi('rubrik', 'POST', { data, catatan });
+      const saved = await kirApi('rubrik', 'POST', { jenis_id: rubrikAktif.jenis_id, data, catatan });
       setCatatan('');
-      onChanged(saved, `Rubrik versi ${saved.versi} disimpan dan diaktifkan.`);
+      onChanged(`Rubrik ${jenisNama} versi ${saved.versi} disimpan dan diaktifkan.`);
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -124,7 +128,7 @@ export default function RubrikEditor({
   const kembalikanBawaan = async () => {
     const res = await Swal.fire({
       title: 'Kembalikan ke rubrik bawaan?',
-      text: 'Rubrik bawaan (sesuai form kertas KIR Kelas XI) disimpan sebagai versi baru dan diaktifkan. Versi lama tetap tersimpan di riwayat.',
+      text: `Rubrik bawaan (form Proposal KIR Kelas XI) disimpan sebagai versi baru ${jenisNama} dan diaktifkan. Versi lama tetap tersimpan di riwayat.`,
       icon: 'warning',
       showCancelButton: true,
       confirmButtonText: 'Kembalikan',
@@ -133,8 +137,8 @@ export default function RubrikEditor({
     if (!res.isConfirmed) return;
     setBusy(true);
     try {
-      const saved = await kirApi('rubrik', 'POST', { reset: true });
-      onChanged(saved, `Rubrik bawaan diaktifkan sebagai versi ${saved.versi}.`);
+      const saved = await kirApi('rubrik', 'POST', { jenis_id: rubrikAktif.jenis_id, reset: true });
+      onChanged(`Rubrik bawaan diaktifkan untuk ${jenisNama} sebagai versi ${saved.versi}.`);
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -155,7 +159,7 @@ export default function RubrikEditor({
     setBusy(true);
     try {
       const saved = await kirApi(`rubrik/${r.id}/aktifkan`, 'PATCH');
-      onChanged(saved, `Rubrik versi ${saved.versi} diaktifkan kembali.`);
+      onChanged(`Rubrik ${jenisNama} versi ${saved.versi} diaktifkan kembali.`);
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -167,7 +171,7 @@ export default function RubrikEditor({
     <div className="kir-editor">
       <div className="kir-alert info">
         <span>
-          Rubrik aktif: <b>versi {rubrikAktif.versi}</b> · {rubrikAktif.dibuat_oleh} · {formatWaktu(rubrikAktif.created_at)}.
+          Rubrik aktif <b>{jenisNama}</b>: <b>versi {rubrikAktif.versi}</b> · {rubrikAktif.dibuat_oleh} · {formatWaktu(rubrikAktif.created_at)}.
           Perubahan disimpan sebagai versi baru; penilaian lama tetap memakai versi rubriknya.
         </span>
       </div>
@@ -388,6 +392,150 @@ export default function RubrikEditor({
           <Button variant="primary" icon="save" onClick={simpan} disabled={busy || !berubah} isLoading={busy}>Simpan versi baru</Button>
         </div>
       </div>
+    </div>
+  );
+}
+
+/* ===================== Pemilih & pengelola jenis penilaian ===================== */
+
+export default function RubrikEditor({ jenis, onChanged }: { jenis: Jenis[]; onChanged: (msg: string) => void }) {
+  const [pilihId, setPilihId] = useState<string>('');
+  const [rubrik, setRubrik] = useState<RubrikVersi | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const pilih = jenis.find((j) => j.id === pilihId) || jenis[0];
+  const aktifId = pilih?.rubrik_aktif?.id;
+
+  useEffect(() => {
+    if (!aktifId) return setRubrik(null);
+    let alive = true;
+    setRubrik(null);
+    kirApi(`rubrik/${aktifId}`)
+      .then((r) => alive && setRubrik(r))
+      .catch((e) => alive && setError(errorMessage(e)));
+    return () => {
+      alive = false;
+    };
+  }, [aktifId]);
+
+  const jalankan = async (fn: () => Promise<string>) => {
+    setBusy(true);
+    setError('');
+    try {
+      onChanged(await fn());
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const tambahJenis = async () => {
+    const opsi = Object.fromEntries([['', 'Rubrik bawaan (Proposal KIR)'], ...jenis.map((j) => [j.id, `Salin rubrik "${j.nama}"`])]);
+    const res = await Swal.fire({
+      title: 'Jenis penilaian baru',
+      html:
+        '<input id="kir-jenis-nama" class="swal2-input" maxlength="80" placeholder="Contoh: Laporan Akhir, Seminar Hasil">' +
+        '<select id="kir-jenis-salin" class="swal2-select">' +
+        Object.entries(opsi).map(([v, l]) => `<option value="${v}">${String(l).replace(/[<>&"]/g, '')}</option>`).join('') +
+        '</select>',
+      focusConfirm: false,
+      showCancelButton: true,
+      confirmButtonText: 'Buat',
+      cancelButtonText: 'Batal',
+      preConfirm: () => {
+        const nama = (document.getElementById('kir-jenis-nama') as HTMLInputElement).value.trim();
+        if (!nama) {
+          Swal.showValidationMessage('Nama jenis wajib diisi');
+          return false;
+        }
+        return { nama, salin_dari: (document.getElementById('kir-jenis-salin') as HTMLSelectElement).value || undefined };
+      },
+    });
+    if (!res.isConfirmed || !res.value) return;
+    await jalankan(async () => {
+      const j = await kirApi('jenis', 'POST', res.value);
+      setPilihId(j.id);
+      return `Jenis penilaian "${j.nama}" dibuat. Silakan sesuaikan rubriknya.`;
+    });
+  };
+
+  const gantiNama = async () => {
+    if (!pilih) return;
+    const res = await Swal.fire({
+      title: 'Ganti nama jenis',
+      input: 'text',
+      inputValue: pilih.nama,
+      inputAttributes: { maxlength: '80' },
+      showCancelButton: true,
+      confirmButtonText: 'Simpan',
+      cancelButtonText: 'Batal',
+      inputValidator: (v) => (!v.trim() ? 'Nama wajib diisi' : undefined),
+    });
+    if (!res.isConfirmed) return;
+    await jalankan(async () => {
+      await kirApi(`jenis/${pilih.id}`, 'PATCH', { nama: res.value });
+      return 'Nama jenis penilaian diperbarui.';
+    });
+  };
+
+  const toggleArsip = async () => {
+    if (!pilih) return;
+    const arsip = pilih.aktif;
+    const res = await Swal.fire({
+      title: arsip ? `Arsipkan "${pilih.nama}"?` : `Aktifkan "${pilih.nama}"?`,
+      text: arsip
+        ? 'Jenis ini tidak bisa dipilih untuk penilaian baru. Penilaian yang sudah ada tetap tersimpan dan bisa diedit.'
+        : 'Jenis ini bisa dipilih lagi untuk penilaian baru.',
+      icon: 'question',
+      showCancelButton: true,
+      confirmButtonText: arsip ? 'Arsipkan' : 'Aktifkan',
+      cancelButtonText: 'Batal',
+    });
+    if (!res.isConfirmed) return;
+    await jalankan(async () => {
+      await kirApi(`jenis/${pilih.id}`, 'PATCH', { aktif: !arsip });
+      return arsip ? `"${pilih.nama}" diarsipkan.` : `"${pilih.nama}" diaktifkan kembali.`;
+    });
+  };
+
+  return (
+    <div className="kir-editor">
+      <section className="kir-card kir-section">
+        <div className="kir-section-head">
+          <h2>Jenis Penilaian</h2>
+          <Button variant="outline" size="sm" icon="add" onClick={tambahJenis} disabled={busy}>Jenis baru</Button>
+        </div>
+        <div className="kir-chips kir-jenis-list" role="radiogroup">
+          {jenis.map((j) => (
+            <button key={j.id} type="button" role="radio" aria-checked={pilih?.id === j.id} className={`${pilih?.id === j.id ? 'on' : ''} ${j.aktif ? '' : 'arsip'}`} onClick={() => setPilihId(j.id)}>
+              {j.nama}
+              <small>{j.aktif ? `v${j.rubrik_aktif?.versi ?? '-'}` : 'arsip'}</small>
+            </button>
+          ))}
+        </div>
+        {pilih && (
+          <div className="kir-jenis-actions">
+            <Button variant="ghost" size="sm" icon="edit" onClick={gantiNama} disabled={busy}>Ganti nama</Button>
+            <Button variant="ghost" size="sm" onClick={toggleArsip} disabled={busy}>{pilih.aktif ? 'Arsipkan' : 'Aktifkan kembali'}</Button>
+          </div>
+        )}
+        <small className="kir-hint">Setiap jenis punya rubrik dan riwayat versinya sendiri. Guru memilih jenis saat membuat penilaian.</small>
+      </section>
+
+      {error && (
+        <div className="kir-alert error" role="alert">
+          <span>{error}</span>
+          <button onClick={() => setError('')} aria-label="Tutup">×</button>
+        </div>
+      )}
+
+      {pilih && rubrik ? (
+        <EditorRubrik key={rubrik.id} rubrikAktif={rubrik} jenisNama={pilih.nama} onChanged={onChanged} />
+      ) : (
+        <div className="kir-card kir-loading"><Spinner variant="buble" size={28} /></div>
+      )}
     </div>
   );
 }

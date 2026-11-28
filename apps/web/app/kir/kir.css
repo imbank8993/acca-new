@@ -107,8 +107,13 @@
 }
 .kir-selected button { border: 0; background: none; color: inherit; cursor: pointer; font-size: 1rem; line-height: 1; }
 .kir-siswa { display: flex; flex-direction: column; gap: 8px; }
+.kir-siswa-search { position: relative; }
+.kir-siswa-search i { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--n-muted, #64748b); }
+.kir-siswa-search input { padding-left: 34px !important; }
+.kir-selected em { font-style: normal; font-size: 0.72rem; opacity: 0.75; }
+.kir-siswa-empty { grid-column: 1 / -1; padding: 10px 12px; }
 .kir-siswa-list {
-  max-height: 240px; overflow-y: auto; border: 1px solid var(--n-border, #e2e8f0); border-radius: 10px;
+  max-height: 280px; overflow-y: auto; border: 1px solid var(--n-border, #e2e8f0); border-radius: 10px;
   display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
 }
 .kir-siswa-list label {
@@ -131,16 +136,24 @@
 .kir-ind.filled .kir-ind-no { background: #3083ff; color: #fff; }
 .kir-ind-score { font-size: 0.85rem; }
 
-.kir-levels { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.kir-levels { display: flex; flex-direction: column; gap: 6px; }
 .kir-level {
   text-align: left; border: 1.5px solid var(--n-border, #e2e8f0); background: var(--n-card, #fff); color: inherit;
-  border-radius: 12px; padding: 10px 12px; cursor: pointer; font: inherit; display: flex; flex-direction: column; gap: 4px;
-  transition: border-color 0.15s, background 0.15s;
+  border-radius: 12px; padding: 10px 12px; cursor: pointer; font: inherit; display: flex; align-items: flex-start; gap: 12px;
+  transition: border-color 0.15s, background 0.15s; width: 100%;
 }
 .kir-level:hover { border-color: #93c5fd; }
-.kir-level-score { font-weight: 700; font-size: 0.85rem; }
-.kir-level-score em { font-style: normal; font-weight: 600; color: var(--n-muted, #64748b); font-size: 0.75rem; }
-.kir-level-text { font-size: 0.78rem; line-height: 1.4; color: var(--n-ink-2, #334155); }
+.kir-level-score { display: flex; align-items: center; gap: 8px; width: 120px; flex-shrink: 0; }
+.kir-level-score b {
+  width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; flex-shrink: 0;
+  background: #f1f5f9; color: #334155; font-size: 0.9rem;
+}
+.kir-level-score em { font-style: normal; font-weight: 600; color: var(--n-muted, #64748b); font-size: 0.78rem; }
+.kir-level-text { font-size: 0.84rem; line-height: 1.45; color: var(--n-ink-2, #334155); padding-top: 5px; }
+.kir-level.on.s4 .kir-level-score b { background: #16a34a; color: #fff; }
+.kir-level.on.s3 .kir-level-score b { background: #2563eb; color: #fff; }
+.kir-level.on.s2 .kir-level-score b { background: #d97706; color: #fff; }
+.kir-level.on.s1 .kir-level-score b { background: #dc2626; color: #fff; }
 .kir-level.on.s4 { border-color: #16a34a; background: #f0fdf4; }
 .kir-level.on.s3 { border-color: #2563eb; background: #eff6ff; }
 .kir-level.on.s2 { border-color: #d97706; background: #fffbeb; }
@@ -176,14 +189,13 @@
 .kir-summary-nilai small { color: var(--n-muted, #64748b); }
 .kir-summary-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 
-@media (max-width: 900px) {
-  .kir-levels { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
 @media (max-width: 640px) {
   .kir-page { padding: 12px 12px 96px; }
   .kir-stats { grid-template-columns: 1fr; }
   .kir-grid { grid-template-columns: 1fr; }
-  .kir-levels { grid-template-columns: 1fr; }
+  .kir-level { flex-direction: column; gap: 6px; }
+  .kir-level-score { width: auto; }
+  .kir-level-text { padding-top: 0; }
   .kir-summary { bottom: 72px; }
   .kir-summary-actions { width: 100%; }
   .kir-summary-actions > * { flex: 1; }
@@ -244,3 +256,11 @@
   .kir-ed-kat-row .kir-ed-tools { grid-column: 1 / -1; justify-content: flex-end; }
   .kir-ed-catatan { max-width: none; }
 }
+
+/* ------------------------------ Jenis penilaian ------------------------------ */
+.kir-jenis-list { margin: 10px 0; }
+.kir-jenis-list button { display: inline-flex; align-items: center; gap: 8px; }
+.kir-jenis-list button small { font-size: 0.7rem; font-weight: 600; opacity: 0.75; }
+.kir-jenis-list button.arsip:not(.on) { opacity: 0.55; border-style: dashed; }
+.kir-jenis-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+.kir-editor .kir-editor { padding-bottom: 0; }
