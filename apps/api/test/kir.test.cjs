@@ -324,7 +324,7 @@ test('rubric versions apply to new assessments while old ones keep theirs', asyn
   assert.equal((await service.rubrik(undefined, proposal.id)).data.versi, 1);
   const v3 = (await service.simpanRubrik({ jenis_id: proposal.id, reset: true }, admin)).data;
   assert.equal(v3.versi, 3);
-  assert.equal(v3.catatan, 'Dikembalikan ke rubrik bawaan');
+  assert.equal(v3.catatan, 'Rubrik standar');
   const riwayat = (await service.riwayatRubrik(proposal.id)).data;
   assert.deepEqual(riwayat.map((r) => [r.versi, r.aktif, r.jumlah_penilaian]), [[3, true, 0], [2, false, 2], [1, false, 0]]);
 });

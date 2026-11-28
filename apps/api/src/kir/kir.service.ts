@@ -173,7 +173,7 @@ export class KirService {
     const actor = this.actor(user);
     const jenis = await this.jenisById(body?.jenis_id);
     const data = body?.reset === true ? RUBRIK_BAWAAN : rubrikError(() => kirValidasiRubrik(body?.data));
-    const catatan = optional(body?.catatan, 'Catatan perubahan', 300) ?? (body?.reset === true ? 'Dikembalikan ke rubrik bawaan' : null);
+    const catatan = optional(body?.catatan, 'Catatan perubahan', 300) ?? (body?.reset === true ? 'Rubrik standar' : null);
     return { ok: true, data: await this.versiBaru(jenis.id, data, actor.name, catatan) };
   }
 
