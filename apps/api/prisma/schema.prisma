@@ -4771,3 +4771,50 @@ model inventory_loans {
   @@index([borrower_id, created_at])
   @@schema("public")
 }
+
+model kir_rubrik {
+  id          String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  versi       Int             @unique
+  data        Json
+  aktif       Boolean         @default(false)
+  catatan     String?
+  dibuat_oleh String
+  created_at  DateTime        @default(now()) @db.Timestamptz(6)
+  penilaian   kir_penilaian[]
+
+  @@schema("public")
+}
+
+model kir_penilaian {
+  id                String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  rubrik_id         String     @db.Uuid
+  rubrik            kir_rubrik @relation(fields: [rubrik_id], references: [id])
+  tahun_ajaran      String?
+  semester          String?
+  kelas             String
+  anggota           Json       @default("[]")
+  judul             String
+  bidang            String?
+  pendekatan        String
+  skor              Json       @default("{}")
+  skor_campuran     Json?
+  subtotal          Json       @default("{}")
+  total             Int?
+  skor_maks         Int
+  nilai_akhir       Decimal?   @db.Decimal(5, 2)
+  kategori          String?
+  kekuatan          String?
+  perbaikan         String?
+  saran             String?
+  status            String     @default("Draf")
+  tanggal_penilaian DateTime   @default(dbgenerated("CURRENT_DATE")) @db.Date
+  penilai_id        String
+  penilai_nama      String
+  created_at        DateTime   @default(now()) @db.Timestamptz(6)
+  updated_at        DateTime   @updatedAt @db.Timestamptz(6)
+
+  @@index([penilai_id, created_at], map: "kir_penilaian_penilai")
+  @@index([tahun_ajaran, kelas], map: "kir_penilaian_kelas")
+  @@index([rubrik_id], map: "kir_penilaian_rubrik")
+  @@schema("public")
+}

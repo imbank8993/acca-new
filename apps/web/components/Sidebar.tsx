@@ -70,6 +70,7 @@ const DEFAULT_PAGE_CONFIG: Record<string, PageConfig> = {
   'e-supervisi': { id: 'e-supervisi', label: 'E-Supervisi', icon: 'bi-clipboard-data', color: '#7c3aed' },
   'layanan-ptsp': { id: 'layanan-ptsp', label: 'Layanan PTSP', icon: 'bi-file-text', color: '#3083FF' },
   'inventaris': { id: 'inventaris', label: 'Inventaris', icon: 'bi-box-seam', color: '#0d9488' },
+  'kir': { id: 'kir', label: 'Penilaian KIR', icon: 'bi-journal-richtext', color: '#7c3aed' },
   'ekstrakurikuler': { id: 'ekstrakurikuler', label: 'Ekstrakurikuler', icon: 'bi-trophy', color: '#f59e0b' },
   'klinik': { id: 'klinik', label: 'Klinik Pembelajaran', icon: 'bi-plus-square', color: '#ef4444' },
   'observasi-kelas': { id: 'observasi-kelas', label: 'Observasi Kelas', icon: 'bi-clipboard-check', color: '#10b981' },

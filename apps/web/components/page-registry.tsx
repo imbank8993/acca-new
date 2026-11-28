@@ -64,6 +64,7 @@ const ESupervisiPage = lazy(() => import('@/app/e-supervisi/view'))
 const KokurikulerPage = lazy(() => import('@/app/kokurikuler/view'))
 const PrestasiPage = lazy(() => import('@/app/prestasi/view'))
 const InventoryPage = lazy(() => import('@/app/inventaris/view'))
+const KirPage = lazy(() => import('@/app/kir/view'))
 const ObservasiKelasPage = lazy(() => import('@/app/observasi-kelas/view'))
 const BimbinganKonselingPage = lazy(() => import('@/app/bimbingan-konseling/view'))
 const SanggarKurikulumPage = lazy(() => import('@/app/sanggar-kurikulum/view'))
@@ -107,6 +108,7 @@ export const PAGE_COMPONENTS: Record<string, (user: User, onRefreshUser: () => P
     'ekstrakurikuler': (user) => <EkskulPembinaPage user={user} />,
     'prestasi': (user) => <PrestasiPage user={user} />,
     'inventaris': (user) => <InventoryPage user={user} />,
+    'kir': (user) => <KirPage user={user} />,
 
     'kokurikuler': (user) => <KokurikulerPage user={user} />,
 

@@ -42,6 +42,7 @@ import { AbsensiModule } from './absensi/absensi.module';
 import { LckhModule } from './lckh/lckh.module';
 import { PrestasiModule } from './prestasi/prestasi.module';
 import { InventoryModule } from './inventory/inventory.module';
+import { KirModule } from './kir/kir.module';
 import { ObservasiKelasModule } from './observasi-kelas/observasi-kelas.module';
 import { SanggarModule } from './sanggar/sanggar.module';
 import { NilaiModule } from './nilai/nilai.module';
@@ -107,6 +108,7 @@ import { CatatanPribadiModule } from './catatan-pribadi/catatan-pribadi.module';
     LckhModule,
     PrestasiModule,
     InventoryModule,
+    KirModule,
     ObservasiKelasModule,
     SanggarModule,
     NilaiModule,

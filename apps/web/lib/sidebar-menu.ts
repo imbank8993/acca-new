@@ -63,7 +63,7 @@ export const MENU_GROUPS: MenuGroupDef[] = [
     pages: [
       'ketidakhadiran', 'rekam-medis',
       'guru-asuh', 'wali-kelas', 'ekstrakurikuler',
-      'klinik', 'prestasi', 'bimbingan-konseling',
+      'klinik', 'prestasi', 'bimbingan-konseling', 'kir',
     ],
   },
   {
@@ -144,6 +144,7 @@ export const PAGE_LABELS: Record<string, string> = {
   'surat-daftar': 'Daftar Surat',
   'layanan-ptsp': 'Layanan PTSP',
   'inventaris': 'Inventaris',
+  'kir': 'Penilaian KIR',
   'kokurikuler': 'Kokurikuler',
   'nilai-siswa': 'Nilai Siswa',
   'tugas-siswa': 'Tugas Siswa',

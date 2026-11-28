@@ -43,6 +43,7 @@ const ICON_MAP: Record<string, string> = {
   'ekskul': 'bi-person-plus',
   'kelulusan': 'bi-mortarboard',
   'agenda-madrasah': 'bi-calendar-event',
+  'kir': 'bi-journal-richtext',
 };
 
 const COLORS = [

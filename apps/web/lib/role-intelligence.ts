@@ -99,6 +99,7 @@ const ROLE_FUNCTION_DESCRIPTIONS: Record<string, Record<string, { action?: Actio
   },
   SUPERVISOR: {
     'e-supervisi': { action: 'edit', desc: 'Melakukan penilaian observasi pembelajaran guru di kelas sesuai instrumen supervisi.' },
+    'kir': { action: 'edit', desc: 'Menilai proposal Karya Ilmiah Remaja siswa dengan rubrik performance assessment.' },
     'observasi-kelas': { action: 'edit', desc: 'Mencatat temuan observasi dan memberikan feedback penguatan PBM.' },
   },
   PENGAWAS_MADRASAH: {
