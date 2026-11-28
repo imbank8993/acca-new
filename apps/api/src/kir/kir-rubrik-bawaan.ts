@@ -11,19 +11,23 @@ export const RUBRIK_BAWAAN: RubrikData = {
   "skala": [
     {
       "skor": 4,
-      "label": "Sangat baik"
+      "label": "Sangat baik",
+      "deskripsi": "Proposal layak dilaksanakan"
     },
     {
       "skor": 3,
-      "label": "Baik"
+      "label": "Baik",
+      "deskripsi": "Layak dengan perbaikan kecil"
     },
     {
       "skor": 2,
-      "label": "Cukup"
+      "label": "Cukup",
+      "deskripsi": "Perlu revisi dan konsultasi ulang"
     },
     {
       "skor": 1,
-      "label": "Kurang"
+      "label": "Kurang",
+      "deskripsi": "Proposal disusun ulang"
     }
   ],
   "aspek": [

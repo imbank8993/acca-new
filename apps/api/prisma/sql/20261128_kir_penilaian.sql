@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS public.kir_penilaian (
   anggota jsonb NOT NULL DEFAULT '[]'::jsonb,
   judul text NOT NULL,
   bidang text,
-  pendekatan text NOT NULL CHECK (pendekatan IN ('Kuantitatif','Kualitatif','R&D','Campuran')),
+  pendekatan text NOT NULL, -- kode dari kir_pendekatan (20261201)
   skor jsonb NOT NULL DEFAULT '{}'::jsonb,
   skor_campuran jsonb,
   subtotal jsonb NOT NULL DEFAULT '{}'::jsonb,

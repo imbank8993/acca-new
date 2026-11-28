@@ -268,6 +268,19 @@ function fakePrisma() {
     for (const r of rows) if (where.penilai_id.in.includes(r.penilai_id)) m.set(r.penilai_id, (m.get(r.penilai_id) || 0) + 1);
     return [...m].map(([penilai_id, n]) => ({ penilai_id, _count: { _all: n } }));
   };
+  const pendekatan = shared.KIR_PENDEKATAN_BAWAAN.map((x, i) => ({ ...x, urutan: i + 1, created_at: new Date() }));
+  p.pendekatanRows = pendekatan;
+  p.kir_pendekatan = {
+    findMany: async () => [...pendekatan].sort((a, b) => a.urutan - b.urutan),
+    findUnique: async ({ where }) => pendekatan.find((x) => x.kode === where.kode) || null,
+    findFirst: async ({ where, orderBy } = {}) => {
+      if (orderBy?.urutan === 'desc') return [...pendekatan].sort((a, b) => b.urutan - a.urutan)[0] || null;
+      return pendekatan.find((x) => x.nama.toLowerCase() === where.nama.equals.toLowerCase() && (!where.NOT || x.kode !== where.NOT.kode)) || null;
+    },
+    count: async ({ where } = {}) => pendekatan.filter((x) => !where || x.aktif === where.aktif).length,
+    create: async ({ data }) => { const r = { aktif: true, gabungan: false, created_at: new Date(), ...data }; pendekatan.push(r); return r; },
+    update: async ({ where, data }) => Object.assign(pendekatan.find((x) => x.kode === where.kode), data),
+  };
   p.$transaction = (fn) => fn(p);
   return p;
 }
@@ -485,6 +498,50 @@ test('mixed approach accepts a direct indicator score when no per-descriptor sco
   assert.equal(kirHitung(RUBRIK_BAWAAN, 'Campuran', full(4), { 8: { kuantitatif: 1, kualitatif: 2 } }).skor['8'], 2);
 });
 
+test('approaches come from the database: admins add, rename and deactivate; rubrics and grading follow them', async () => {
+  const { prisma, service, proposal, body } = await siap();
+  const g = guru('a');
+  assert.deepEqual(clone((await service.daftarPendekatan(g)).data).map((x) => x.kode), ['kuantitatif', 'kualitatif', 'rnd', 'campuran']);
+  await assert.rejects(service.buatPendekatan({ nama: 'Studi Kasus' }, g), Forbidden);
+  await assert.rejects(service.buatPendekatan({ nama: 'r&d' }, admin), /sudah ada/);
+  const sk = (await service.buatPendekatan({ nama: 'Studi Kasus' }, admin)).data;
+  assert.equal(sk.kode, 'studi_kasus');
+  await assert.rejects(service.buatPendekatan({ nama: 'umum' }, admin), /cadangan/); // 'Umum' dicadangkan
+
+  // Penilaian menyimpan kode; nama lama ('R&D') tetap dikenali.
+  const a = (await service.create(body({ pendekatan: 'R&D' }), g)).data;
+  assert.equal(a.pendekatan, 'rnd');
+  const b = (await service.create(body({ pendekatan: 'studi_kasus' }), g)).data;
+  assert.equal(b.pendekatan, 'studi_kasus');
+
+  // Rubrik: varian untuk pendekatan baru diterima; pendekatan aktif non-gabungan wajib punya deskriptor (khusus atau Umum).
+  const r = clone(RUBRIK_BAWAAN);
+  const desk = ['a', 'b', 'c', 'd'];
+  r.aspek[0].indikator[8].varian = { kuantitatif: desk, kualitatif: desk, rnd: desk };
+  // Item 8 dan 10 belum punya deskriptor Studi Kasus / Umum → masih ditolak.
+  r.aspek[0].indikator[8].varian.studi_kasus = desk;
+  await assert.rejects(service.simpanRubrik({ jenis_id: proposal.id, data: r }, admin), /Indikator 8: .*Studi Kasus/);
+  r.aspek[0].indikator[7].varian.studi_kasus = desk;
+  r.aspek[0].indikator[9].varian.umum = desk;
+  await service.simpanRubrik({ jenis_id: proposal.id, data: r }, admin);
+  r.aspek[0].indikator[8].varian.tidak_ada = desk;
+  await assert.rejects(service.simpanRubrik({ jenis_id: proposal.id, data: r }, admin), /tidak dikenal/);
+
+  // Nonaktif: tak bisa dipakai untuk penilaian baru, tetapi penilaian lama tetap bisa disunting.
+  await assert.rejects(service.ubahPendekatan('studi_kasus', { aktif: false }, g), Forbidden);
+  await service.ubahPendekatan('studi_kasus', { aktif: false, nama: 'Studi Kasus Tunggal' }, admin);
+  await assert.rejects(service.create(body({ pendekatan: 'studi_kasus' }), g), /Pendekatan/);
+  await service.update(b.id, body({ pendekatan: 'studi_kasus', judul: 'Diubah' }), g);
+  assert.equal(prisma.rows.find((x) => x.id === b.id).judul, 'Diubah');
+  assert.equal(clone((await service.daftarPendekatan(g)).data).some((x) => x.kode === 'studi_kasus'), false);
+  assert.equal(clone((await service.daftarPendekatan(admin)).data).find((x) => x.kode === 'studi_kasus').nama, 'Studi Kasus Tunggal');
+
+  // Pendekatan gabungan baru berperilaku seperti Campuran.
+  await service.buatPendekatan({ nama: 'Multi Metode', gabungan: true }, admin);
+  const h = shared.kirHitung(RUBRIK_BAWAAN, { kode: 'multi_metode', nama: 'Multi Metode', gabungan: true }, full(4), { 9: { umum: 4, rnd: 1 } });
+  assert.equal(h.skor['9'], 3);
+});
+
 /* --------------------------------- migrasi ---------------------------------- */
 
 async function dbDasar() {
@@ -501,11 +558,16 @@ async function dbDasar() {
 const SQL_1 = fs.readFileSync('apps/api/prisma/sql/20261128_kir_penilaian.sql', 'utf8');
 const SQL_2 = fs.readFileSync('apps/api/prisma/sql/20261129_kir_jenis.sql', 'utf8');
 const SQL_3 = fs.readFileSync('apps/api/prisma/sql/20261130_kir_penguji_per_user.sql', 'utf8');
+const SQL_4 = fs.readFileSync('apps/api/prisma/sql/20261201_kir_pendekatan.sql', 'utf8');
 
 test('fresh install: both migrations are idempotent, grant the page and add the menu', async () => {
   const db = await dbDasar();
   try {
-    for (const sql of [SQL_1, SQL_2, SQL_3, SQL_1, SQL_2, SQL_3]) await db.exec(sql);
+    for (const sql of [SQL_1, SQL_2, SQL_3, SQL_4, SQL_1, SQL_2, SQL_3, SQL_4]) await db.exec(sql);
+    const pdk = (await db.query('SELECT kode, nama, gabungan FROM public.kir_pendekatan ORDER BY urutan')).rows;
+    assert.deepEqual(pdk.map((x) => [x.kode, x.nama, x.gabungan]), [['kuantitatif', 'Kuantitatif', false], ['kualitatif', 'Kualitatif', false], ['rnd', 'R&D', false], ['campuran', 'Campuran', true]]);
+    await assert.rejects(db.exec("INSERT INTO public.kir_pendekatan(kode, nama) VALUES ('umum', 'Umum')"));
+    await assert.rejects(db.exec("INSERT INTO public.kir_pendekatan(kode, nama) VALUES ('baru', 'r&d')"));
     const roles = (await db.query("SELECT role FROM public.role_pages WHERE page_id='kir' ORDER BY role")).rows.map((r) => r.role);
     assert.deepEqual(roles, ['ADMIN']);
     const layout = (await db.query('SELECT layout FROM public.menu_layout WHERE id=1')).rows[0].layout;
@@ -521,7 +583,8 @@ test('fresh install: both migrations are idempotent, grant the page and add the 
     await assert.rejects(db.query("INSERT INTO public.kir_rubrik(jenis_id, versi, data, aktif, dibuat_oleh) VALUES ($1, 1, '{}', false, 'x')", [j1]));
     await assert.rejects(db.exec("INSERT INTO public.kir_rubrik(versi, data, aktif, dibuat_oleh) VALUES (9, '{}', false, 'x')"));
     await db.query("INSERT INTO public.kir_penilaian(rubrik_id, kelas, judul, pendekatan, skor_maks, penilai_id, penilai_nama) VALUES ($1,'XI A','Judul','R&D',80,'a','Guru')", [r1]);
-    await assert.rejects(db.query("INSERT INTO public.kir_penilaian(rubrik_id, kelas, judul, pendekatan, skor_maks, penilai_id, penilai_nama) VALUES ($1,'XI A','Judul','Lain',80,'a','Guru')", [r1]));
+    // Pendekatan kini kode dari kir_pendekatan; validasinya di aplikasi.
+    await db.query("INSERT INTO public.kir_penilaian(rubrik_id, kelas, judul, pendekatan, skor_maks, penilai_id, penilai_nama) VALUES ($1,'XI A','Judul','studi_kasus',80,'a','Guru')", [r1]);
 
     // Deploy berikutnya menjalankan ulang kedua berkas saat dua jenis sudah punya rubrik aktif.
     await db.exec(SQL_1);
@@ -541,6 +604,14 @@ test('upgrade: rubrics created before assessment types move to "Proposal KIR" wi
     await db.query("INSERT INTO public.kir_penilaian(rubrik_id, kelas, judul, pendekatan, skor_maks, penilai_id, penilai_nama) VALUES ($1,'XI A','Judul','R&D',80,'a','Guru')", [r1]);
     await db.exec(SQL_2);
     await db.exec(SQL_2);
+    // Di produksi, tabel dari versi awal masih punya CHECK nama pendekatan.
+    await db.exec("ALTER TABLE public.kir_penilaian ADD CONSTRAINT kir_penilaian_pendekatan_check CHECK (pendekatan IN ('Kuantitatif','Kualitatif','R&D','Campuran'))");
+    await assert.rejects(db.query("INSERT INTO public.kir_penilaian(rubrik_id, kelas, judul, pendekatan, skor_maks, penilai_id, penilai_nama) VALUES ($1,'XI A','J','Lain',80,'a','Guru')", [r1]));
+    await db.exec(SQL_4);
+    await db.exec(SQL_4);
+    assert.deepEqual((await db.query('SELECT pendekatan FROM public.kir_penilaian')).rows.map((x) => x.pendekatan), ['rnd']);
+    await db.query("INSERT INTO public.kir_penilaian(rubrik_id, kelas, judul, pendekatan, skor_maks, penilai_id, penilai_nama) VALUES ($1,'XI A','J','studi_kasus',80,'a','Guru')", [r1]);
+    await db.exec('DELETE FROM public.kir_penilaian WHERE pendekatan = \'studi_kasus\'');
     const jenis = (await db.query('SELECT id, nama FROM public.kir_jenis')).rows;
     assert.deepEqual(jenis.map((j) => j.nama), ['Proposal KIR']);
     const rubrik = (await db.query('SELECT versi, aktif, jenis_id FROM public.kir_rubrik ORDER BY versi')).rows;

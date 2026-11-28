@@ -9,6 +9,9 @@ import { KirService } from './kir.service';
 export class KirController {
   constructor(private readonly service: KirService) {}
 
+  @Get('pendekatan') pendekatan(@Req() req: any) { return this.service.daftarPendekatan(req.user); }
+  @Post('pendekatan') buatPendekatan(@Body() body: any, @Req() req: any) { return this.service.buatPendekatan(body, req.user); }
+  @Patch('pendekatan/:kode') ubahPendekatan(@Param('kode') kode: string, @Body() body: any, @Req() req: any) { return this.service.ubahPendekatan(kode, body, req.user); }
   @Get('jenis') jenis(@Req() req: any) { return this.service.daftarJenis(req.user); }
   @Post('jenis') buatJenis(@Body() body: any, @Req() req: any) { return this.service.buatJenis(body, req.user); }
   @Patch('jenis/:id') ubahJenis(@Param('id') id: string, @Body() body: any, @Req() req: any) { return this.service.ubahJenis(id, body, req.user); }

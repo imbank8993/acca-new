@@ -5,7 +5,7 @@ import { Modal, ModalBody, ModalFooter, ModalField, ModalFileInput } from '@/com
 import { Button } from '@/components/ui/Button';
 import { errorMessage, kirApi } from './api';
 import { bacaTemplate, unduhTemplate, type HasilBaca } from './excel';
-import type { RubrikVersi } from './rubrik';
+import type { KirPendekatanInfo, RubrikVersi } from './rubrik';
 import type { Jenis, Siswa } from './view';
 
 type HasilSimpan = { baris: number; ok: boolean; aksi?: string; status?: string; error?: string };
@@ -20,6 +20,7 @@ export default function ImporModal({
   onClose,
   jenisAktif,
   getRubrik,
+  pendekatan,
   muatRoster,
   onDone,
 }: {
@@ -27,6 +28,7 @@ export default function ImporModal({
   onClose: () => void;
   jenisAktif: Jenis[];
   getRubrik: (id: string) => Promise<RubrikVersi>;
+  pendekatan: KirPendekatanInfo[];
   muatRoster: () => Promise<Siswa[]>;
   onDone: (msg: string) => void;
 }) {
@@ -53,7 +55,7 @@ export default function ImporModal({
     setError('');
     try {
       const [rubrik, roster] = await Promise.all([getRubrik(jenis.rubrik_aktif.id), muatRoster()]);
-      await unduhTemplate(rubrik, jenis.nama, roster);
+      await unduhTemplate(rubrik, jenis.nama, roster, pendekatan);
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -69,7 +71,7 @@ export default function ImporModal({
     if (!f.length) return;
     setBusy(true);
     try {
-      setBaca(await bacaTemplate(f[f.length - 1], getRubrik, await muatRoster()));
+      setBaca(await bacaTemplate(f[f.length - 1], getRubrik, await muatRoster(), pendekatan));
     } catch (e) {
       setError(errorMessage(e));
     } finally {

@@ -1,6 +1,6 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import { KIR_PENDEKATAN, KirRubrikError, kirHitung, kirSkorMaks, kirValidasiRubrik, type KirPendekatan, type RubrikData } from '@acca/shared';
+import { KIR_PENDEKATAN_BAWAAN, KIR_UMUM, KirRubrikError, kirHitung, kirKodePendekatan, kirSkorMaks, kirValidasiRubrik, type KirPendekatanInfo, type RubrikData } from '@acca/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { RUBRIK_BAWAAN } from './kir-rubrik-bawaan';
 
@@ -47,6 +47,61 @@ export class KirService {
   private async tahunAktif() {
     const row = await this.prisma.master_tahun_ajaran.findFirst({ where: { is_active: true }, orderBy: { id: 'desc' } });
     return { tahun_ajaran: row?.tahun_ajaran || null, semester: row?.semester || null };
+  }
+
+  /* ============================== PENDEKATAN ============================== */
+
+  /** Daftar pendekatan dari database (cadangan: isi awal bila tabel masih kosong). */
+  private async pendekatanDb(): Promise<KirPendekatanInfo[]> {
+    const rows = await this.prisma.kir_pendekatan.findMany({ orderBy: [{ urutan: 'asc' }, { created_at: 'asc' }] });
+    return rows.length ? rows.map(({ kode, nama, gabungan, aktif }) => ({ kode, nama, gabungan, aktif })) : KIR_PENDEKATAN_BAWAAN;
+  }
+
+  async daftarPendekatan(user: any) {
+    const rows = await this.pendekatanDb();
+    return { ok: true, data: isAdmin(user) ? rows : rows.filter((p) => p.aktif !== false) };
+  }
+
+  private async namaPendekatan(nama: unknown, kecuali?: string) {
+    const n = required(nama, 'Nama pendekatan', 60);
+    if (n.toLowerCase() === KIR_UMUM) throw new BadRequestException('Nama "Umum" dipakai untuk deskriptor cadangan di rubrik; gunakan nama lain');
+    const dobel = await this.prisma.kir_pendekatan.findFirst({
+      where: { nama: { equals: n, mode: 'insensitive' }, ...(kecuali ? { NOT: { kode: kecuali } } : {}) },
+    });
+    if (dobel) throw new BadRequestException(`Pendekatan "${n}" sudah ada`);
+    return n;
+  }
+
+  async buatPendekatan(body: any, user: any) {
+    this.ensureAdmin(user);
+    const nama = await this.namaPendekatan(body?.nama);
+    const dasar = nama.toLowerCase().replace(/&/g, 'n').replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 30) || 'pendekatan';
+    let kode = dasar === KIR_UMUM ? `${dasar}_1` : dasar; // mis. "Umum!" → umum_1
+    for (let i = 2; await this.prisma.kir_pendekatan.findUnique({ where: { kode } }); i++) kode = `${dasar}_${i}`;
+    const last = await this.prisma.kir_pendekatan.findFirst({ orderBy: { urutan: 'desc' }, select: { urutan: true } });
+    const data = await this.prisma.kir_pendekatan.create({
+      data: { kode, nama, gabungan: body?.gabungan === true, urutan: (last?.urutan || 0) + 1 },
+    });
+    return { ok: true, data };
+  }
+
+  async ubahPendekatan(kode: string, body: any, user: any) {
+    this.ensureAdmin(user);
+    const row = await this.prisma.kir_pendekatan.findUnique({ where: { kode: String(kode || '') } });
+    if (!row) throw new NotFoundException('Pendekatan tidak ditemukan');
+    const data: { nama?: string; aktif?: boolean; gabungan?: boolean } = {};
+    if (body?.nama !== undefined) data.nama = await this.namaPendekatan(body.nama, row.kode);
+    if (body?.gabungan !== undefined) {
+      if (typeof body.gabungan !== 'boolean') throw new BadRequestException('Data gabungan tidak valid');
+      data.gabungan = body.gabungan;
+    }
+    if (body?.aktif !== undefined) {
+      if (typeof body.aktif !== 'boolean') throw new BadRequestException('Status pendekatan tidak valid');
+      if (!body.aktif && row.aktif && (await this.prisma.kir_pendekatan.count({ where: { aktif: true } })) <= 1)
+        throw new BadRequestException('Minimal harus ada satu pendekatan yang aktif');
+      data.aktif = body.aktif;
+    }
+    return { ok: true, data: await this.prisma.kir_pendekatan.update({ where: { kode: row.kode }, data }) };
   }
 
   /* ============================ JENIS & RUBRIK ============================ */
@@ -172,7 +227,8 @@ export class KirService {
     this.ensureAdmin(user);
     const actor = this.actor(user);
     const jenis = await this.jenisById(body?.jenis_id);
-    const data = body?.reset === true ? RUBRIK_BAWAAN : rubrikError(() => kirValidasiRubrik(body?.data));
+    const daftar = await this.pendekatanDb();
+    const data = body?.reset === true ? RUBRIK_BAWAAN : rubrikError(() => kirValidasiRubrik(body?.data, daftar));
     const catatan = optional(body?.catatan, 'Catatan perubahan', 300) ?? (body?.reset === true ? 'Rubrik standar' : null);
     return { ok: true, data: await this.versiBaru(jenis.id, data, actor.name, catatan) };
   }
@@ -371,11 +427,19 @@ export class KirService {
     return { ok: true, data: await this.owned(id, user) };
   }
 
-  private async fields(body: any, rubrik: { id: string; data: any }) {
+  /**
+   * `lama` = kode pendekatan yang sudah tersimpan: saat menyunting, pendekatan
+   * yang kini nonaktif tetap boleh dipakai bila tidak diganti.
+   */
+  private async fields(body: any, rubrik: { id: string; data: any }, lama?: string, daftarPendekatan?: KirPendekatanInfo[]) {
     const judul = required(body?.judul, 'Judul proposal', 500);
     const bidang = optional(body?.bidang, 'Bidang penelitian', 120);
-    const pendekatan = body?.pendekatan as KirPendekatan;
-    if (!(KIR_PENDEKATAN as readonly string[]).includes(pendekatan)) throw new BadRequestException('Pendekatan penelitian tidak valid');
+    const daftar = daftarPendekatan || (await this.pendekatanDb());
+    const kodePendekatan = kirKodePendekatan(body?.pendekatan, daftar);
+    const infoPendekatan = daftar.find((x) => x.kode === kodePendekatan);
+    if (!infoPendekatan || (infoPendekatan.aktif === false && kodePendekatan !== lama))
+      throw new BadRequestException('Pendekatan penelitian tidak valid');
+    const pendekatan = infoPendekatan.kode;
 
     if (!Array.isArray(body?.anggota) || body.anggota.length < 1 || body.anggota.length > MAKS_ANGGOTA)
       throw new BadRequestException(`Pilih 1–${MAKS_ANGGOTA} siswa`);
@@ -398,7 +462,7 @@ export class KirService {
 
     const status = body?.status === 'Selesai' ? 'Selesai' : 'Draf';
     const data = rubrik.data as RubrikData;
-    const hasil = rubrikError(() => kirHitung(data, pendekatan, body?.skor, body?.skor_campuran));
+    const hasil = rubrikError(() => kirHitung(data, infoPendekatan, body?.skor, body?.skor_campuran));
     if (status === 'Selesai' && !hasil.lengkap)
       throw new BadRequestException(`Semua ${hasil.jumlah_indikator} indikator wajib diberi skor sebelum penilaian diselesaikan (baru ${hasil.terisi})`);
 
@@ -462,14 +526,16 @@ export class KirService {
     if (!baris.length || baris.length > 200) throw new BadRequestException('Isi 1–200 baris penilaian');
     const aktif = await this.tahunAktif();
     const data = rubrik.data as unknown as RubrikData;
+    const daftarPendekatan = await this.pendekatanDb();
     const hasil: { baris: number; ok: boolean; aksi?: 'ditambahkan' | 'diperbarui'; status?: string; error?: string }[] = [];
 
     for (const [i, row] of baris.entries()) {
       const nomor = Number.isInteger(row?.baris) ? row.baris : i + 1;
       try {
         if (!row || typeof row !== 'object' || Array.isArray(row)) throw new BadRequestException('Format baris tidak valid');
-        const lengkap = rubrikError(() => kirHitung(data, row.pendekatan, row.skor, null, false)).lengkap;
-        const fields = await this.fields({ ...row, skor_campuran: null, status: lengkap ? 'Selesai' : 'Draf' }, rubrik);
+        const info = daftarPendekatan.find((x) => x.kode === kirKodePendekatan(row.pendekatan, daftarPendekatan));
+        const lengkap = rubrikError(() => kirHitung(data, info || String(row.pendekatan || ''), row.skor, null, false)).lengkap;
+        const fields = await this.fields({ ...row, skor_campuran: null, status: lengkap ? 'Selesai' : 'Draf' }, rubrik, undefined, daftarPendekatan);
         const kunci = fields.anggota.map((a: Siswa) => a.nisn).sort().join(',');
         const kandidat = await this.prisma.kir_penilaian.findMany({
           where: { penilai_id: actor.id, judul: fields.judul, rubrik: { jenis_id: jenis.id } },
@@ -498,7 +564,7 @@ export class KirService {
     const existing = await this.owned(id, user);
     const lama = await this.rubrikById(existing.rubrik_id);
     const rubrik = body?.pakai_rubrik_aktif === true ? await this.rubrikAktif(lama.jenis_id) : lama;
-    const data = await this.fields(body, rubrik);
+    const data = await this.fields(body, rubrik, kirKodePendekatan(existing.pendekatan));
     const result = await this.prisma.kir_penilaian.updateMany({ where: { id, penilai_id: existing.penilai_id }, data });
     if (!result.count) throw new NotFoundException('Penilaian tidak ditemukan');
     return { ok: true, data: await this.prisma.kir_penilaian.findUnique({ where: { id } }) };

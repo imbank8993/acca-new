@@ -13,23 +13,65 @@
  * Modul ini dipakai server (sumber kebenaran nilai) dan tampilan web.
  */
 
-export const KIR_PENDEKATAN = ['Kuantitatif', 'Kualitatif', 'R&D', 'Campuran'] as const;
-export type KirPendekatan = (typeof KIR_PENDEKATAN)[number];
+/**
+ * Pendekatan penelitian dikelola admin (tabel kir_pendekatan). `kode` menjadi
+ * kunci varian deskriptor di rubrik dan disimpan di penilaian. Pendekatan
+ * `gabungan` (mis. Campuran) dinilai pada semua deskriptor yang relevan dan
+ * skornya dirata-rata. Varian 'umum' adalah deskriptor cadangan untuk
+ * pendekatan yang tidak punya deskriptor khusus.
+ */
+export interface KirPendekatanInfo {
+  kode: string;
+  nama: string;
+  gabungan?: boolean;
+  aktif?: boolean;
+}
+/** Kode pendekatan (mis. 'kuantitatif'). */
+export type KirPendekatan = string;
+/** Kunci varian deskriptor: kode pendekatan atau 'umum'. */
+export type KirVarian = string;
+export const KIR_UMUM = 'umum';
 
-export const KIR_VARIAN = ['umum', 'kuantitatif', 'kualitatif', 'rnd'] as const;
-export type KirVarian = (typeof KIR_VARIAN)[number];
-export const KIR_LABEL_VARIAN: Record<KirVarian, string> = {
-  umum: 'Umum',
-  kuantitatif: 'Kuantitatif',
-  kualitatif: 'Kualitatif',
-  rnd: 'R&D',
-};
+/** Isi awal tabel kir_pendekatan; juga cadangan bila daftar belum dimuat. */
+export const KIR_PENDEKATAN_BAWAAN: KirPendekatanInfo[] = [
+  { kode: 'kuantitatif', nama: 'Kuantitatif', gabungan: false, aktif: true },
+  { kode: 'kualitatif', nama: 'Kualitatif', gabungan: false, aktif: true },
+  { kode: 'rnd', nama: 'R&D', gabungan: false, aktif: true },
+  { kode: 'campuran', nama: 'Campuran', gabungan: true, aktif: true },
+];
 
-/** Satu tingkat skala skor, mis. { skor: 4, label: 'Sangat baik' }. */
+/** Kode pendekatan dari kode atau nama (termasuk nama lama seperti 'R&D'). */
+export function kirKodePendekatan(v: unknown, daftar: KirPendekatanInfo[] = KIR_PENDEKATAN_BAWAAN): string {
+  const s = String(v ?? '').trim();
+  if (!s) return '';
+  const cocok = [...daftar, ...KIR_PENDEKATAN_BAWAAN].find((p) => p.kode === s || p.nama.toLowerCase() === s.toLowerCase());
+  return cocok ? cocok.kode : s;
+}
+
+/** Label varian deskriptor: 'Umum' atau nama pendekatan. */
+export function kirLabelVarian(kode: string, daftar: KirPendekatanInfo[] = KIR_PENDEKATAN_BAWAAN): string {
+  if (kode === KIR_UMUM) return 'Umum';
+  return [...daftar, ...KIR_PENDEKATAN_BAWAAN].find((p) => p.kode === kode)?.nama || kode;
+}
+
+/** Satu tingkat skala skor, mis. { skor: 4, label: 'Sangat baik', deskripsi: '…' }. */
 export interface KirLevel {
   skor: number;
   label: string;
+  /** Keterangan umum tingkat ini; kosong = tanpa keterangan. */
+  deskripsi?: string;
 }
+
+/**
+ * Keterangan bawaan untuk label standar (Form Penilaian Proposal KIR). Dipakai
+ * bila tingkat belum punya `deskripsi`, termasuk rubrik versi lama.
+ */
+export const KIR_DESKRIPSI_STANDAR: Record<string, string> = {
+  'sangat baik': 'Proposal layak dilaksanakan',
+  baik: 'Layak dengan perbaikan kecil',
+  cukup: 'Perlu revisi dan konsultasi ulang',
+  kurang: 'Proposal disusun ulang',
+};
 
 /** Teks deskriptor, satu per tingkat skala (urutan sama dengan skala). */
 export type KirDeskriptor = string[];
@@ -41,7 +83,7 @@ export interface KirIndikator {
   /** Deskriptor tunggal untuk semua pendekatan. */
   deskriptor?: KirDeskriptor;
   /** Deskriptor berbeda per pendekatan. */
-  varian?: Partial<Record<KirVarian, KirDeskriptor>>;
+  varian?: Record<KirVarian, KirDeskriptor | undefined>;
 }
 
 export interface KirAspek {
@@ -69,7 +111,7 @@ export interface RubrikData {
 }
 
 export type KirSkor = Record<string, number | null | undefined>;
-export type KirSkorCampuran = Record<string, Partial<Record<KirVarian, number | null>>>;
+export type KirSkorCampuran = Record<string, Record<KirVarian, number | null | undefined>>;
 
 export class KirRubrikError extends Error {}
 
@@ -77,9 +119,15 @@ const BATAS = { aspek: 8, indikator: 60, teks: 1000, nama: 300, kategori: 8, lev
 
 /** Skala skor rubrik, dari tertinggi ke terendah. */
 export function kirSkala(r: RubrikData): KirLevel[] {
-  if (Array.isArray(r.skala) && r.skala.length) return r.skala;
-  const lama = Array.isArray(r.level) && r.level.length === 4 ? r.level : ['Sangat baik', 'Baik', 'Cukup', 'Kurang'];
-  return lama.map((label, i) => ({ skor: 4 - i, label }));
+  const dasar: KirLevel[] =
+    Array.isArray(r.skala) && r.skala.length
+      ? r.skala
+      : (Array.isArray(r.level) && r.level.length === 4 ? r.level : ['Sangat baik', 'Baik', 'Cukup', 'Kurang']).map((label, i) => ({ skor: 4 - i, label }));
+  return dasar.map((l) =>
+    l.deskripsi === undefined && KIR_DESKRIPSI_STANDAR[l.label.trim().toLowerCase()]
+      ? { ...l, deskripsi: KIR_DESKRIPSI_STANDAR[l.label.trim().toLowerCase()] }
+      : l
+  );
 }
 
 export const kirBobot = (ind: KirIndikator) => (Number.isInteger(ind.bobot) && (ind.bobot as number) > 0 ? (ind.bobot as number) : 1);
@@ -97,19 +145,20 @@ export const kirMaksAspek = (r: RubrikData, aspekIndex: number) =>
 
 export const kirSkorMaks = (r: RubrikData) => r.aspek.reduce((s, _a, i) => s + kirMaksAspek(r, i), 0);
 
-/** Varian deskriptor yang dipakai untuk pendekatan tunggal. */
+/** Varian deskriptor yang dipakai untuk satu pendekatan: varian khususnya, atau 'umum'. */
 export function kirVarianUntuk(ind: KirIndikator, pendekatan: KirPendekatan): KirVarian | null {
   const v = ind.varian;
   if (!v) return null;
-  const pilih: KirVarian | undefined =
-    pendekatan === 'R&D' ? (v.rnd ? 'rnd' : v.umum ? 'umum' : undefined)
-      : pendekatan === 'Kualitatif' ? (v.kualitatif ? 'kualitatif' : v.umum ? 'umum' : undefined)
-        : v.kuantitatif ? 'kuantitatif' : v.umum ? 'umum' : undefined;
-  return pilih ?? null;
+  const kode = kirKodePendekatan(pendekatan);
+  if (v[kode]) return kode;
+  return v[KIR_UMUM] ? KIR_UMUM : null;
 }
 
-/** Varian yang dinilai untuk proposal campuran: semua varian yang ada. */
-export const kirVarianCampuran = (ind: KirIndikator) => KIR_VARIAN.filter((k) => !!ind.varian?.[k]);
+/** Varian yang dinilai untuk pendekatan gabungan: semua varian yang ada ('umum' lebih dulu). */
+export const kirVarianCampuran = (ind: KirIndikator): KirVarian[] =>
+  Object.keys(ind.varian || {})
+    .filter((k) => !!ind.varian?.[k])
+    .sort((a, b) => (a === KIR_UMUM ? -1 : b === KIR_UMUM ? 1 : 0));
 
 const teks = (v: unknown, label: string, max: number) => {
   if (typeof v !== 'string' || !v.trim()) throw new KirRubrikError(`${label} wajib diisi`);
@@ -117,8 +166,15 @@ const teks = (v: unknown, label: string, max: number) => {
   return v.trim();
 };
 
-/** Validasi & normalisasi rubrik kiriman admin. Hasilnya selalu memakai `skala`. */
-export function kirValidasiRubrik(input: unknown): RubrikData {
+/**
+ * Validasi & normalisasi rubrik kiriman admin. Hasilnya selalu memakai `skala`.
+ * `pendekatan` = daftar pendekatan dari database: kunci varian harus salah satu
+ * kodenya (atau 'umum'), dan setiap pendekatan aktif non-gabungan harus punya
+ * deskriptor (khusus atau Umum) pada item yang deskriptornya dibedakan.
+ */
+export function kirValidasiRubrik(input: unknown, pendekatan: KirPendekatanInfo[] = KIR_PENDEKATAN_BAWAAN): RubrikData {
+  const kodeSah = new Set([KIR_UMUM, ...pendekatan.map((p) => p.kode)]);
+  const wajib = pendekatan.filter((p) => p.aktif !== false && !p.gabungan);
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new KirRubrikError('Format rubrik tidak valid');
   const r = input as Record<string, any>;
   const judul = teks(r.judul, 'Judul rubrik', BATAS.nama);
@@ -130,7 +186,9 @@ export function kirValidasiRubrik(input: unknown): RubrikData {
   const skala: KirLevel[] = skalaMasuk.map((l: any, i: number) => {
     const skor = Number(l?.skor);
     if (!Number.isInteger(skor) || skor < 0 || skor > BATAS.skorMax) throw new KirRubrikError(`Skor tingkat ${i + 1} harus bilangan bulat 0–${BATAS.skorMax}`);
-    return { skor, label: teks(l?.label, `Label skor ${skor}`, 40) };
+    const deskripsi = typeof l?.deskripsi === 'string' ? l.deskripsi.trim() : undefined;
+    if (deskripsi && deskripsi.length > 300) throw new KirRubrikError(`Deskripsi skor ${skor} maksimal 300 karakter`);
+    return deskripsi === undefined ? { skor, label: teks(l?.label, `Label skor ${skor}`, 40) } : { skor, label: teks(l?.label, `Label skor ${skor}`, 40), deskripsi };
   });
   for (let i = 1; i < skala.length; i++)
     if (skala[i].skor >= skala[i - 1].skor) throw new KirRubrikError('Urutkan skala skor dari terbesar ke terkecil, tanpa nilai yang sama');
@@ -161,15 +219,16 @@ export function kirValidasiRubrik(input: unknown): RubrikData {
       if (!Number.isInteger(bobot) || bobot < 1 || bobot > BATAS.bobotMax) throw new KirRubrikError(`${label}: bobot harus bilangan bulat 1–${BATAS.bobotMax}`);
       const dasar: KirIndikator = bobot === 1 ? { nama: namaInd } : { nama: namaInd, bobot };
       if (ind.varian && typeof ind.varian === 'object' && !Array.isArray(ind.varian)) {
-        const varian: KirIndikator['varian'] = {};
+        const varian: Record<KirVarian, KirDeskriptor> = {};
         for (const [k, d] of Object.entries(ind.varian)) {
           if (d == null) continue;
-          if (!(KIR_VARIAN as readonly string[]).includes(k)) throw new KirRubrikError(`${label}: varian ${k} tidak dikenal`);
-          varian[k as KirVarian] = deskriptor(d, `${label} (${KIR_LABEL_VARIAN[k as KirVarian]})`);
+          if (!kodeSah.has(k)) throw new KirRubrikError(`${label}: pendekatan ${k} tidak dikenal`);
+          varian[k] = deskriptor(d, `${label} (${kirLabelVarian(k, pendekatan)})`);
         }
+        if (!Object.keys(varian).length) throw new KirRubrikError(`${label}: pilih minimal satu pendekatan untuk deskriptornya`);
         const hasil = { ...dasar, varian };
-        for (const p of ['Kuantitatif', 'Kualitatif', 'R&D'] as const)
-          if (!kirVarianUntuk(hasil, p)) throw new KirRubrikError(`${label}: deskriptor untuk pendekatan ${p} belum ada (isi varian ${p} atau Umum)`);
+        for (const p of wajib)
+          if (!kirVarianUntuk(hasil, p.kode)) throw new KirRubrikError(`${label}: deskriptor untuk pendekatan ${p.nama} belum ada (isi ${p.nama} atau Umum)`);
         return hasil;
       }
       return { ...dasar, deskriptor: deskriptor(ind.deskriptor, label) };
@@ -237,11 +296,15 @@ export interface KirHasil {
  */
 export function kirHitung(
   r: RubrikData,
-  pendekatan: KirPendekatan,
+  pendekatan: KirPendekatan | KirPendekatanInfo,
   skorInput: unknown,
   campuranInput: unknown,
   ketat = true,
 ): KirHasil {
+  // Pendekatan gabungan: dari info database, atau kode/nama bawaan 'campuran'.
+  const gabungan = typeof pendekatan === 'object' && pendekatan
+    ? !!pendekatan.gabungan
+    : kirKodePendekatan(pendekatan) === 'campuran';
   const daftar = kirDaftarIndikator(r);
   const skala = kirSkala(r);
   const sah = new Set(skala.map((l) => l.skor));
@@ -276,7 +339,7 @@ export function kirHitung(
   }
 
   let skorCampuran: KirSkorCampuran | null = null;
-  if (pendekatan === 'Campuran') {
+  if (gabungan) {
     skorCampuran = {};
     const masukan = obj(campuranInput, 'skor campuran');
     for (const [key, variants] of Object.entries(masukan)) {
@@ -286,7 +349,7 @@ export function kirHitung(
         continue;
       }
       const allowed = kirVarianCampuran(ind);
-      const row: Partial<Record<KirVarian, number>> = {};
+      const row: Record<KirVarian, number> = {};
       for (const [k, raw] of Object.entries(obj(variants, 'skor campuran'))) {
         if (!(allowed as string[]).includes(k)) {
           gagal(`Deskriptor ${k} tidak berlaku untuk indikator ${key}`);
@@ -298,7 +361,7 @@ export function kirHitung(
           gagal(`Skor campuran indikator ${key} harus salah satu dari ${daftarSkor}`);
           continue;
         }
-        row[k as KirVarian] = v;
+        row[k] = v;
       }
       if (Object.keys(row).length) skorCampuran[key] = row;
     }

@@ -100,7 +100,7 @@ test('lembar yang diisi (termasuk salinan) terbaca; lembar kosong diabaikan', as
   assert.deepEqual(j(hasil.baris.map((b) => b.lembar)), ['Penilaian 1', 'Penilaian 3', 'Penilaian 1 (2)']);
   const [a, b, c] = hasil.baris;
   assert.deepEqual(j(a.anggota.map((x) => x.nisn)), ['0012345679', '0012345678']);
-  assert.equal(a.pendekatan, 'Kuantitatif');
+  assert.equal(a.pendekatan, 'kuantitatif');
   assert.equal(a.tanggal_penilaian, '2026-11-20');
   assert.equal(a.lengkap, true);
   assert.equal(a.kekuatan, 'Bagus');

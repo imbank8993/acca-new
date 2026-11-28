@@ -1,18 +1,19 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Swal from 'sweetalert2';
 import { Button } from '@/components/ui/Button';
 import { ActionButton, ActionGroup } from '@/components/ui/ActionButtons';
 import { Spinner } from '@/components/ui/Spinner';
-import { Modal, ModalBody, ModalField } from '@/components/ui/Modal';
+import { Modal, ModalBody, ModalField, ModalFooter } from '@/components/ui/Modal';
 import {
-  KIR_LABEL_VARIAN,
-  KIR_VARIAN,
+  KIR_UMUM,
+  kirLabelVarian,
   kirSkala,
   kirValidasiRubrik,
   type KirAspek,
   type KirLevel,
+  type KirPendekatanInfo,
   type KirDeskriptor,
   type KirIndikator,
   type KirVarian,
@@ -54,6 +55,94 @@ const geser = <T,>(arr: T[], i: number, d: -1 | 1) => {
 };
 const tanggal = (v: string) => new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(v));
 
+/** Textarea yang tingginya mengikuti isi teks (saat dibuka, diketik, atau lebar berubah). */
+function AutoTextarea(props: React.TextareaHTMLAttributes<HTMLTextAreaElement>) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const sesuaikan = useCallback(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight + (el.offsetHeight - el.clientHeight)}px`;
+  }, []);
+  useLayoutEffect(sesuaikan, [props.value, sesuaikan]);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    let lebar = el.clientWidth;
+    const ro = new ResizeObserver(() => {
+      if (el.clientWidth !== lebar) {
+        lebar = el.clientWidth;
+        sesuaikan();
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [sesuaikan]);
+  return <textarea ref={ref} rows={1} {...props} className={`kir-auto ${props.className || ''}`.trim()} />;
+}
+
+type TanyaNama = {
+  judul: string;
+  label: string;
+  nilai?: string;
+  placeholder?: string;
+  maks?: number;
+  tombol?: string;
+  /** Tampilkan pilihan "gabungan" (untuk pendekatan baru). */
+  pilihGabungan?: boolean;
+};
+type JawabNama = { nama: string; gabungan: boolean };
+
+/** Dialog isian nama memakai Modal bersama (lebih lebar daripada SweetAlert). */
+function useTanyaNama() {
+  const [opsi, setOpsi] = useState<(TanyaNama & { resolve: (v: JawabNama | null) => void }) | null>(null);
+  const [nama, setNama] = useState('');
+  const [gabungan, setGabungan] = useState(false);
+
+  const tanya = (o: TanyaNama) =>
+    new Promise<JawabNama | null>((resolve) => {
+      setNama(o.nilai || '');
+      setGabungan(false);
+      setOpsi({ ...o, resolve });
+    });
+  const tutup = (v: JawabNama | null) => {
+    opsi?.resolve(v);
+    setOpsi(null);
+  };
+
+  const elemen = opsi ? (
+    <Modal open onClose={() => tutup(null)} size="md" variant={opsi.nilai ? 'edit' : 'add'} title={opsi.judul} icon={opsi.nilai ? 'pencil-square' : 'plus-lg'}>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (nama.trim()) tutup({ nama: nama.trim(), gabungan });
+        }}
+      >
+        <ModalBody>
+          <ModalField label={opsi.label} required>
+            <input autoFocus maxLength={opsi.maks ?? 80} value={nama} placeholder={opsi.placeholder} onChange={(e) => setNama(e.target.value)} />
+          </ModalField>
+          {opsi.pilihGabungan && (
+            <label className="kir-cek">
+              <input type="checkbox" checked={gabungan} onChange={(e) => setGabungan(e.target.checked)} />
+              <span>
+                Gabungan
+                <small className="kir-muted"> (seperti Campuran: skor item dirata-rata dari deskriptor beberapa pendekatan)</small>
+              </span>
+            </label>
+          )}
+        </ModalBody>
+        <ModalFooter>
+          <Button type="button" variant="cancel" onClick={() => tutup(null)}>Batal</Button>
+          <Button type="submit" variant="primary" disabled={!nama.trim()}>{opsi.tombol || 'Simpan'}</Button>
+        </ModalFooter>
+      </form>
+    </Modal>
+  ) : null;
+
+  return [elemen, tanya] as const;
+}
+
 function IconBtn({ icon, title, onClick, disabled, danger }: { icon: string; title: string; onClick: () => void; disabled?: boolean; danger?: boolean }) {
   return (
     <button type="button" className={`kir-icon-btn ${danger ? 'danger' : ''}`} title={title} aria-label={title} onClick={onClick} disabled={disabled}>
@@ -62,7 +151,23 @@ function IconBtn({ icon, title, onClick, disabled, danger }: { icon: string; tit
   );
 }
 
-export default function RubrikEditor({ jenis, onChanged }: { jenis: Jenis[]; onChanged: (msg: string) => void }) {
+export default function RubrikEditor({
+  jenis,
+  pendekatan,
+  onChanged,
+}: {
+  jenis: Jenis[];
+  pendekatan: KirPendekatanInfo[];
+  onChanged: (msg: string) => void;
+}) {
+  /** Pilihan varian deskriptor: Umum + pendekatan non-gabungan dari database. */
+  const opsiVarian = (ind: KirIndikator) => [
+    KIR_UMUM,
+    ...pendekatan.filter((p) => !p.gabungan && (p.aktif !== false || !!ind.varian?.[p.kode])).map((p) => p.kode),
+    ...Object.keys(ind.varian || {}).filter((k) => k !== KIR_UMUM && !pendekatan.some((p) => p.kode === k)),
+  ];
+  const labelVarian = (k: string) => kirLabelVarian(k, pendekatan);
+  const [dialogNama, tanyaNama] = useTanyaNama();
   const [bukaId, setBukaId] = useState<string | null>(null);
   const [riwayatJenis, setRiwayatJenis] = useState<Jenis | null>(null);
   const [rubrik, setRubrik] = useState<RubrikVersi | null>(null);
@@ -114,38 +219,20 @@ export default function RubrikEditor({ jenis, onChanged }: { jenis: Jenis[]; onC
 
   /* ------------------------------- jenis ------------------------------- */
   const tambahJenis = async () => {
-    const res = await Swal.fire({
-      title: 'Tambah jenis penilaian',
-      input: 'text',
-      inputPlaceholder: 'Contoh: Laporan Akhir',
-      inputAttributes: { maxlength: '80' },
-      showCancelButton: true,
-      confirmButtonText: 'Tambah',
-      cancelButtonText: 'Batal',
-      inputValidator: (v) => (!v.trim() ? 'Nama wajib diisi' : undefined),
-    });
-    if (!res.isConfirmed) return;
+    const res = await tanyaNama({ judul: 'Tambah jenis penilaian', label: 'Nama jenis penilaian', placeholder: 'Contoh: Laporan Akhir', tombol: 'Tambah' });
+    if (!res) return;
     await jalankan(async () => {
-      const j = await kirApi('jenis', 'POST', { nama: res.value, salin_dari: (pilih || jenis[0])?.id });
+      const j = await kirApi('jenis', 'POST', { nama: res.nama, salin_dari: (pilih || jenis[0])?.id });
       setBukaId(j.id);
       return `${j.nama} ditambahkan.`;
     });
   };
 
   const gantiNama = async (pilih: Jenis) => {
-    const res = await Swal.fire({
-      title: 'Ubah nama',
-      input: 'text',
-      inputValue: pilih.nama,
-      inputAttributes: { maxlength: '80' },
-      showCancelButton: true,
-      confirmButtonText: 'Simpan',
-      cancelButtonText: 'Batal',
-      inputValidator: (v) => (!v.trim() ? 'Nama wajib diisi' : undefined),
-    });
-    if (!res.isConfirmed) return;
+    const res = await tanyaNama({ judul: 'Ubah nama jenis penilaian', label: 'Nama jenis penilaian', nilai: pilih.nama });
+    if (!res) return;
     await jalankan(async () => {
-      await kirApi(`jenis/${pilih.id}`, 'PATCH', { nama: res.value });
+      await kirApi(`jenis/${pilih.id}`, 'PATCH', { nama: res.nama });
       return 'Nama diperbarui.';
     });
   };
@@ -173,7 +260,7 @@ export default function RubrikEditor({ jenis, onChanged }: { jenis: Jenis[]; onC
     setError('');
     let data: RubrikData;
     try {
-      data = kirValidasiRubrik(draft);
+      data = kirValidasiRubrik(draft, pendekatan);
     } catch (e) {
       setError(errorMessage(e));
       return;
@@ -226,8 +313,8 @@ export default function RubrikEditor({ jenis, onChanged }: { jenis: Jenis[]; onC
   const setPerPendekatan = (ai: number, ii: number, on: boolean) =>
     ubahInd(ai, ii, (x) =>
       on
-        ? { nama: x.nama, varian: { umum: x.deskriptor || kosong(nLevel), rnd: kosong(nLevel) } }
-        : { nama: x.nama, deskriptor: x.varian?.umum || x.varian?.kuantitatif || Object.values(x.varian || {})[0] || kosong(nLevel) }
+        ? { nama: x.nama, ...(x.bobot ? { bobot: x.bobot } : {}), varian: { [KIR_UMUM]: x.deskriptor || kosong(nLevel) } }
+        : { nama: x.nama, ...(x.bobot ? { bobot: x.bobot } : {}), deskriptor: x.varian?.[KIR_UMUM] || Object.values(x.varian || {}).find(Boolean) || kosong(nLevel) }
     );
   const toggleVarian = (ai: number, ii: number, v: KirVarian) =>
     ubahInd(ai, ii, (x) => {
@@ -270,6 +357,9 @@ export default function RubrikEditor({ jenis, onChanged }: { jenis: Jenis[]; onC
 
   return (
     <div className="kir-editor">
+      {dialogNama}
+      <PendekatanKelola pendekatan={pendekatan} onChanged={onChanged} />
+
       <div className="kir-rubrik-head">
         <h2 className="kir-h2">Rubrik penilaian</h2>
         <ActionButton action="add" tooltip="Tambah jenis penilaian" onClick={tambahJenis} disabled={busy || berubah} />
@@ -318,7 +408,7 @@ export default function RubrikEditor({ jenis, onChanged }: { jenis: Jenis[]; onC
                         <input maxLength={300} value={draft.judul} onChange={(e) => ubah((d) => ({ ...d, judul: e.target.value }))} />
                       </ModalField>
                       <ModalField label="Petunjuk">
-                        <textarea rows={2} maxLength={3000} value={draft.petunjuk} onChange={(e) => ubah((d) => ({ ...d, petunjuk: e.target.value }))} />
+                        <AutoTextarea maxLength={3000} value={draft.petunjuk} onChange={(e) => ubah((d) => ({ ...d, petunjuk: e.target.value }))} />
                       </ModalField>
                       <ModalField label="Skala skor" hint="Urutkan dari skor tertinggi. Menambah atau menghapus tingkat ikut mengubah kolom deskriptor di semua item.">
                         <div className="kir-skala">
@@ -326,6 +416,7 @@ export default function RubrikEditor({ jenis, onChanged }: { jenis: Jenis[]; onC
                             <div key={i} className="kir-skala-row">
                               <input type="number" min={0} max={100} value={l.skor} aria-label="Skor" onChange={(e) => ubahLevel(i, { skor: Number(e.target.value) })} />
                               <input maxLength={40} value={l.label} placeholder="Label, mis. Sangat baik" aria-label="Label skor" onChange={(e) => ubahLevel(i, { label: e.target.value })} />
+                              <input maxLength={300} value={l.deskripsi ?? ''} placeholder="Deskripsi, mis. Proposal layak dilaksanakan" aria-label="Deskripsi skor" onChange={(e) => ubahLevel(i, { deskripsi: e.target.value })} />
                               <IconBtn icon="trash" title="Hapus tingkat" danger onClick={() => hapusLevel(i)} disabled={nLevel <= 2} />
                             </div>
                           ))}
@@ -377,27 +468,26 @@ export default function RubrikEditor({ jenis, onChanged }: { jenis: Jenis[]; onC
                             <div className="kir-ed-opsi">
                               <label>
                                 <input type="checkbox" checked={!!ind.varian} onChange={(e) => setPerPendekatan(ai, ii, e.target.checked)} />
-                                Beda per pendekatan
+                                Deskriptor berbeda per pendekatan
                               </label>
                               {ind.varian &&
-                                KIR_VARIAN.map((v) => (
+                                opsiVarian(ind).map((v) => (
                                   <label key={v}>
                                     <input type="checkbox" checked={!!ind.varian?.[v]} onChange={() => toggleVarian(ai, ii, v)} />
-                                    {KIR_LABEL_VARIAN[v]}
+                                    {labelVarian(v)}
                                   </label>
                                 ))}
                             </div>
         
-                            {(ind.varian ? KIR_VARIAN.filter((v) => ind.varian?.[v]) : [null]).map((v) => {
+                            {(ind.varian ? opsiVarian(ind).filter((v) => ind.varian?.[v]) : [null]).map((v) => {
                               const desk = v ? ind.varian![v]! : ind.deskriptor || kosong(nLevel);
                               return (
                                 <div key={v || 'tunggal'} className="kir-ed-desk">
-                                  {v && <div className="kir-ed-desk-label">{KIR_LABEL_VARIAN[v]}</div>}
+                                  {v && <div className="kir-ed-desk-label">{labelVarian(v)}</div>}
                                   {(draft.skala || []).map((l, idx) => (
                                     <div key={idx} className="kir-ed-desk-row">
                                       <span>{l.skor}</span>
-                                      <textarea
-                                        rows={1}
+                                      <AutoTextarea
                                         maxLength={1000}
                                         value={desk[idx] ?? ''}
                                         placeholder={l.label}
@@ -502,5 +592,120 @@ export default function RubrikEditor({ jenis, onChanged }: { jenis: Jenis[]; onC
         </ModalBody>
       </Modal>
     </div>
+  );
+}
+
+/* ======================== Pendekatan penelitian (admin) ======================== */
+
+function PendekatanKelola({ pendekatan, onChanged }: { pendekatan: KirPendekatanInfo[]; onChanged: (msg: string) => void }) {
+  const [dialogNama, tanyaNama] = useTanyaNama();
+  const [buka, setBuka] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const jalankan = async (fn: () => Promise<string>) => {
+    setBusy(true);
+    setError('');
+    try {
+      onChanged(await fn());
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const tambah = async () => {
+    const res = await tanyaNama({ judul: 'Tambah pendekatan', label: 'Nama pendekatan', placeholder: 'Contoh: Studi Kasus', maks: 60, tombol: 'Tambah', pilihGabungan: true });
+    if (!res) return;
+    await jalankan(async () => {
+      const p = await kirApi('pendekatan', 'POST', res);
+      return `Pendekatan ${p.nama} ditambahkan.`;
+    });
+  };
+
+  const ubahNama = async (p: KirPendekatanInfo) => {
+    const res = await tanyaNama({ judul: 'Ubah nama pendekatan', label: 'Nama pendekatan', nilai: p.nama, maks: 60 });
+    if (!res) return;
+    await jalankan(async () => {
+      await kirApi(`pendekatan/${p.kode}`, 'PATCH', { nama: res.nama });
+      return 'Nama pendekatan diperbarui.';
+    });
+  };
+
+  const toggle = async (p: KirPendekatanInfo) => {
+    const aktif = p.aktif !== false;
+    const res = await Swal.fire({
+      title: aktif ? `Nonaktifkan ${p.nama}?` : `Aktifkan ${p.nama}?`,
+      text: aktif ? 'Pendekatan ini tidak bisa dipilih untuk penilaian baru. Penilaian lama tetap tersimpan.' : undefined,
+      icon: 'question',
+      showCancelButton: true,
+      confirmButtonText: aktif ? 'Nonaktifkan' : 'Aktifkan',
+      cancelButtonText: 'Batal',
+    });
+    if (!res.isConfirmed) return;
+    await jalankan(async () => {
+      await kirApi(`pendekatan/${p.kode}`, 'PATCH', { aktif: !aktif });
+      return aktif ? `${p.nama} dinonaktifkan.` : `${p.nama} diaktifkan.`;
+    });
+  };
+
+  return (
+    <>
+      {dialogNama}
+      <div className={`kir-card kir-rubrik-item ${buka ? 'is-open' : ''}`}>
+        <button type="button" className="kir-rubrik-toggle" onClick={() => setBuka((b) => !b)} aria-expanded={buka}>
+          <i className={`bi bi-chevron-${buka ? 'down' : 'right'}`} />
+          <span className="kir-rubrik-nama">Pendekatan penelitian</span>
+          <span className="kir-muted kir-small">{pendekatan.filter((p) => p.aktif !== false).map((p) => p.nama).join(', ')}</span>
+        </button>
+        <ActionGroup>
+          <ActionButton action="add" tooltip="Tambah pendekatan" onClick={tambah} disabled={busy} />
+        </ActionGroup>
+      </div>
+      {buka && (
+        <div className="kir-rubrik-isi">
+          {error && (
+            <div className="kir-alert error" role="alert">
+              <span>{error}</span>
+              <button onClick={() => setError('')} aria-label="Tutup">×</button>
+            </div>
+          )}
+          <div className="kir-card kir-table-wrap">
+            <table className="kir-table">
+              <thead>
+                <tr>
+                  <th>Pendekatan</th>
+                  <th>Penilaian</th>
+                  <th>Status</th>
+                  <th className="kir-aksi">Aksi</th>
+                </tr>
+              </thead>
+              <tbody>
+                {pendekatan.map((p) => (
+                  <tr key={p.kode}>
+                    <td className="kir-strong">{p.nama}</td>
+                    <td className="kir-muted">{p.gabungan ? 'Gabungan: skor item dirata-rata dari deskriptor yang relevan' : 'Memakai deskriptor pendekatan ini atau Umum'}</td>
+                    <td><span className={`kir-badge ${p.aktif !== false ? 'done' : 'draft'}`}>{p.aktif !== false ? 'Aktif' : 'Nonaktif'}</span></td>
+                    <td>
+                      <ActionGroup align="center">
+                        <ActionButton action="edit" tooltip="Ubah nama" onClick={() => ubahNama(p)} disabled={busy} />
+                        <ActionButton
+                          action="toggle"
+                          tooltip={p.aktif !== false ? 'Nonaktifkan' : 'Aktifkan'}
+                          icon={<i className={`bi bi-toggle-${p.aktif !== false ? 'on' : 'off'}`} />}
+                          onClick={() => toggle(p)}
+                          disabled={busy}
+                        />
+                      </ActionGroup>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </>
   );
 }

@@ -1,4 +1,4 @@
-import { KIR_LABEL_VARIAN, KIR_PENDEKATAN, kirBobot, kirDaftarIndikator, kirMaksAspek, kirSkala, kirVarianCampuran, kirVarianUntuk, type KirVarian, type RubrikVersi } from './rubrik';
+import { KIR_PENDEKATAN_BAWAAN, kirBobot, kirKodePendekatan, kirLabelVarian, kirDaftarIndikator, kirMaksAspek, kirSkala, kirVarianCampuran, kirVarianUntuk, type KirPendekatanInfo, type KirVarian, type RubrikVersi } from './rubrik';
 import type { Penilaian } from './view';
 
 const esc = (v: unknown) =>
@@ -6,7 +6,10 @@ const esc = (v: unknown) =>
 const multiline = (v: string | null) => (v ? esc(v).replace(/\n/g, '<br>') : '&nbsp;');
 
 /** Cetak form penilaian proposal KIR memakai versi rubrik penilaian tersebut. */
-export function cetakPenilaian(r: Penilaian, rubrik: RubrikVersi) {
+export function cetakPenilaian(r: Penilaian, rubrik: RubrikVersi, daftarPendekatan: KirPendekatanInfo[] = KIR_PENDEKATAN_BAWAAN) {
+  const kodePendekatan = kirKodePendekatan(r.pendekatan, daftarPendekatan);
+  const gabungan = (daftarPendekatan.find((p) => p.kode === kodePendekatan) || KIR_PENDEKATAN_BAWAAN.find((p) => p.kode === kodePendekatan))?.gabungan ?? false;
+  const label = (k: string) => kirLabelVarian(k, daftarPendekatan);
   const data = rubrik.data;
   const daftar = kirDaftarIndikator(data);
   const skala = kirSkala(data);
@@ -25,16 +28,16 @@ export function cetakPenilaian(r: Penilaian, rubrik: RubrikVersi) {
           if (ind.deskriptor) {
             cells = ind.deskriptor.map((d) => `<td>${esc(d)}</td>`).join('');
           } else {
-            const keys = (r.pendekatan === 'Campuran' ? kirVarianCampuran(ind) : [kirVarianUntuk(ind, r.pendekatan)].filter(Boolean)) as KirVarian[];
+            const keys = (gabungan ? kirVarianCampuran(ind) : [kirVarianUntuk(ind, kodePendekatan) ?? kirVarianCampuran(ind)[0]].filter(Boolean)) as KirVarian[];
             cells = skala.map((_l, i) => i)
-              .map((idx) => `<td>${keys.map((k) => `${keys.length > 1 ? `<b>${esc(KIR_LABEL_VARIAN[k])}:</b> ` : ''}${esc(ind.varian![k]![idx])}`).join('<br>')}</td>`)
+              .map((idx) => `<td>${keys.map((k) => `${keys.length > 1 ? `<b>${esc(label(k))}:</b> ` : ''}${esc(ind.varian![k]![idx])}`).join('<br>')}</td>`)
               .join('');
           }
           const key = String(ind.no);
           let skor = r.skor?.[key] != null ? String(r.skor[key]) : '';
-          if (r.pendekatan === 'Campuran' && ind.varian && campuran[key]) {
+          if (gabungan && ind.varian && campuran[key]) {
             const detail = Object.entries(campuran[key])
-              .map(([k, v]) => `${esc(KIR_LABEL_VARIAN[k as KirVarian])} ${v}`)
+              .map(([k, v]) => `${esc(label(k as KirVarian))} ${v}`)
               .join(', ');
             skor += `<div class="mini">(${detail})</div>`;
           }
@@ -91,11 +94,13 @@ ${subJudul.length ? `<p class="lead">${esc(subJudul.join(' — '))}</p>` : ''}
   <tr><td>Kelas</td><td>${esc(r.kelas)}</td></tr>
   <tr><td>Judul proposal</td><td>${esc(r.judul)}</td></tr>
   <tr><td>Bidang penelitian</td><td>${esc(r.bidang)}</td></tr>
-  <tr><td>Pendekatan penelitian</td><td>${KIR_PENDEKATAN.map((p) => `<span class="box">${p === r.pendekatan ? '☑' : '☐'} ${esc(p)}</span>`).join('')}</td></tr>
+  <tr><td>Pendekatan penelitian</td><td>${daftarPendekatan.filter((p) => p.aktif !== false || p.kode === kodePendekatan).map((p) => `<span class="box">${p.kode === kodePendekatan ? '☑' : '☐'} ${esc(p.nama)}</span>`).join('')}</td></tr>
   <tr><td>Nama penguji</td><td>${esc(r.penilai_nama)}</td></tr>
   <tr><td>Hari / tanggal penilaian</td><td>${esc(tanggal)}</td></tr>
 </table>
 ${data.petunjuk ? `<h3>Petunjuk Penilaian</h3><p>${esc(data.petunjuk)}</p>` : ''}
+<h3>Keterangan Skor</h3>
+<table><tr><th>Skor</th><th style="text-align:left">Kategori</th><th style="text-align:left">Deskripsi</th></tr>${kirSkala(data).map((l) => `<tr><td class="c">${l.skor}</td><td>${esc(l.label)}</td><td>${esc(l.deskripsi || '')}</td></tr>`).join('')}</table>
 ${aspekHtml}
 <h3>Rekapitulasi Nilai</h3>
 <table>

@@ -7,7 +7,7 @@ import { ActionButton } from '@/components/ui/ActionButtons';
 import { kirMaksAspek } from '@acca/shared';
 import { cetakPenilaian } from '@/app/kir/print';
 import type { Penilaian } from '@/app/kir/view';
-import type { RubrikVersi } from '@/app/kir/rubrik';
+import type { KirPendekatanInfo, RubrikVersi } from '@/app/kir/rubrik';
 
 type KirRow = Penilaian & { rubrik: RubrikVersi & { jenis: { nama: string } } };
 
@@ -23,6 +23,7 @@ const tanggal = (v: string) => new Intl.DateTimeFormat('id-ID', { dateStyle: 'me
 export default function KirCard({ nisn, tahunAjaran }: { nisn: string; tahunAjaran?: string }) {
   const [rows, setRows] = useState<KirRow[]>([]);
   const [detail, setDetail] = useState<KirRow | null>(null);
+  const [pendekatan, setPendekatan] = useState<KirPendekatanInfo[] | undefined>(undefined);
 
   useEffect(() => {
     if (!nisn) return;
@@ -30,7 +31,11 @@ export default function KirCard({ nisn, tahunAjaran }: { nisn: string; tahunAjar
     // Kegagalan ditelan: kartu ini pelengkap, tabel nilai mapel tidak boleh ikut gagal.
     fetch(`/api/nilai/siswa/kir?nisn=${encodeURIComponent(nisn)}`)
       .then((r) => r.json())
-      .then((j) => alive && setRows(j?.ok ? j.data || [] : []))
+      .then((j) => {
+        if (!alive) return;
+        setRows(j?.ok ? j.data || [] : []);
+        setPendekatan(Array.isArray(j?.pendekatan) && j.pendekatan.length ? j.pendekatan : undefined);
+      })
       .catch(() => alive && setRows([]));
     return () => {
       alive = false;
@@ -98,12 +103,12 @@ export default function KirCard({ nisn, tahunAjaran }: { nisn: string; tahunAjar
         </div>
       </div>
 
-      {detail && <KirDetail row={detail} onClose={() => setDetail(null)} />}
+      {detail && <KirDetail row={detail} pendekatan={pendekatan} onClose={() => setDetail(null)} />}
     </div>
   );
 }
 
-function KirDetail({ row, onClose }: { row: KirRow; onClose: () => void }) {
+function KirDetail({ row, pendekatan, onClose }: { row: KirRow; pendekatan?: KirPendekatanInfo[]; onClose: () => void }) {
   const data = row.rubrik.data;
   return (
     <Modal open onClose={onClose} size="lg" title={row.rubrik.jenis.nama} subtitle={row.judul} icon="journal-richtext">
@@ -144,7 +149,7 @@ function KirDetail({ row, onClose }: { row: KirRow; onClose: () => void }) {
       </ModalBody>
       <ModalFooter>
         <Button variant="cancel" onClick={onClose}>Tutup</Button>
-        <Button variant="primary" icon="print" onClick={() => cetakPenilaian(row, row.rubrik)}>Cetak</Button>
+        <Button variant="primary" icon="print" onClick={() => cetakPenilaian(row, row.rubrik, pendekatan)}>Cetak</Button>
       </ModalFooter>
     </Modal>
   );

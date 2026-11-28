@@ -14,15 +14,17 @@
 import * as XLSX from 'xlsx-js-style';
 import JSZip from 'jszip';
 import {
-  KIR_LABEL_VARIAN,
-  KIR_PENDEKATAN,
+  KIR_PENDEKATAN_BAWAAN,
   kirBobot,
   kirDaftarIndikator,
+  kirKodePendekatan,
+  kirLabelVarian,
   kirMaksAspek,
   kirSkala,
   kirSkorMaks,
   kirVarianCampuran,
   type KirPendekatan,
+  type KirPendekatanInfo,
   type RubrikVersi,
 } from './rubrik';
 import type { Penilaian, Siswa } from './view';
@@ -60,7 +62,7 @@ const strRumus = (s: string) => `"${s.replace(/"/g, '""')}"`;
  * Satu lembar formulir. Kolom: A No, B Item, lalu satu kolom per tingkat
  * skala, lalu Skor; kolom terakhir (tersembunyi) berisi kunci untuk impor.
  */
-function lembarForm(rubrik: RubrikVersi, jenisNama: string) {
+function lembarForm(rubrik: RubrikVersi, jenisNama: string, daftarPendekatan: KirPendekatanInfo[]) {
   const data = rubrik.data;
   const skala = kirSkala(data);
   const daftar = kirDaftarIndikator(data);
@@ -99,7 +101,7 @@ function lembarForm(rubrik: RubrikVersi, jenisNama: string) {
     ['nisn', 'NISN siswa / kelompok', 'Salin dari lembar Siswa; pisahkan dengan koma, maksimal 6'],
     ['judul', 'Judul', ''],
     ['bidang', 'Bidang penelitian', ''],
-    ['pendekatan', 'Pendekatan penelitian', KIR_PENDEKATAN.join(' / ')],
+    ['pendekatan', 'Pendekatan penelitian', daftarPendekatan.filter((p) => p.aktif !== false).map((p) => p.nama).join(' / ')],
     ['tanggal', 'Hari / tanggal penilaian', 'TTTT-BB-HH, mis. 2026-11-28'],
   ];
   for (const [k, label, petunjuk] of identitas) {
@@ -128,6 +130,24 @@ function lembarForm(rubrik: RubrikVersi, jenisNama: string) {
     r += 2;
   }
 
+  // Keterangan skor
+  teks(r++, 0, 'Keterangan Skor', S.bagian);
+  teks(r, 0, 'Skor', S.head);
+  teks(r, 1, 'Kategori', S.head);
+  teks(r, 2, 'Deskripsi', S.head);
+  isiKosong(r, 3, akhir, S.head);
+  gabung(r, 2, akhir);
+  r++;
+  for (const l of skala) {
+    set(r, 0, { t: 'n', v: l.skor, s: S.no } as XLSX.CellObject);
+    teks(r, 1, l.label, S.sel);
+    teks(r, 2, l.deskripsi || '', S.sel);
+    isiKosong(r, 3, akhir, S.sel);
+    gabung(r, 2, akhir);
+    r++;
+  }
+  r++;
+
   // Aspek
   const selSkor: string[] = [];
   const selSubtotal: string[] = [];
@@ -146,7 +166,7 @@ function lembarForm(rubrik: RubrikVersi, jenisNama: string) {
       skala.forEach((_l, i) => {
         const isi = d.deskriptor
           ? d.deskriptor[i]
-          : kirVarianCampuran(d).map((v) => `${KIR_LABEL_VARIAN[v]}: ${d.varian?.[v]?.[i] ?? ''}`).join('\n');
+          : kirVarianCampuran(d).map((v) => `${kirLabelVarian(v, daftarPendekatan)}: ${d.varian?.[v]?.[i] ?? ''}`).join('\n');
         teks(r, 2 + i, isi || '', S.sel);
       });
       set(r, cSkor, { t: 's', v: '', s: S.skor } as XLSX.CellObject);
@@ -210,10 +230,16 @@ function lembarForm(rubrik: RubrikVersi, jenisNama: string) {
 }
 
 /** Buat isi file template (.xlsx). Dipisah dari unduhan agar bisa diuji. */
-export async function buatTemplate(rubrik: RubrikVersi, jenisNama: string, roster: Siswa[], jumlah = JUMLAH_LEMBAR): Promise<Uint8Array> {
+export async function buatTemplate(
+  rubrik: RubrikVersi,
+  jenisNama: string,
+  roster: Siswa[],
+  daftarPendekatan: KirPendekatanInfo[] = KIR_PENDEKATAN_BAWAAN,
+  jumlah = JUMLAH_LEMBAR
+): Promise<Uint8Array> {
   const wb = XLSX.utils.book_new();
   const n = Math.min(50, Math.max(1, jumlah));
-  for (let i = 1; i <= n; i++) XLSX.utils.book_append_sheet(wb, lembarForm(rubrik, jenisNama), `Penilaian ${i}`);
+  for (let i = 1; i <= n; i++) XLSX.utils.book_append_sheet(wb, lembarForm(rubrik, jenisNama, daftarPendekatan), `Penilaian ${i}`);
 
   const wsSiswa = XLSX.utils.aoa_to_sheet([['NISN', 'Nama', 'Kelas'], ...roster.map((s) => [s.nisn, s.nama, s.kelas])]);
   for (let r = 1; r <= roster.length; r++) {
@@ -229,7 +255,7 @@ export async function buatTemplate(rubrik: RubrikVersi, jenisNama: string, roste
     [''],
     ['1. Satu lembar "Penilaian" untuk satu penilaian (satu siswa atau satu kelompok).'],
     ['2. Isi kotak kuning: NISN (salin dari lembar Siswa), judul, bidang, pendekatan, tanggal, skor tiap item, dan catatan.'],
-    [`3. Skor diisi salah satu dari: ${kirSkala(rubrik.data).map((l) => l.skor).join(', ')}. Untuk pendekatan Campuran, isi skor akhir item.`],
+    [`3. Skor diisi salah satu dari: ${kirSkala(rubrik.data).map((l) => `${l.skor} = ${l.label}${l.deskripsi ? ` (${l.deskripsi})` : ''}`).join('; ')}. Untuk pendekatan gabungan (mis. Campuran), isi skor akhir item.`],
     ['4. Butuh lebih banyak lembar? Klik kanan tab "Penilaian 1" → Move or Copy → centang Create a copy. Lembar kosong diabaikan saat impor.'],
     ['5. Lembar yang semua itemnya terisi disimpan sebagai Selesai; selebihnya sebagai Draf.'],
     ['6. Mengimpor ulang file yang sama memperbarui penilaian dengan judul dan siswa yang sama, bukan menambah data ganda.'],
@@ -259,8 +285,8 @@ export async function buatTemplate(rubrik: RubrikVersi, jenisNama: string, roste
   return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
 }
 
-export async function unduhTemplate(rubrik: RubrikVersi, jenisNama: string, roster: Siswa[], jumlah = JUMLAH_LEMBAR) {
-  const isi = await buatTemplate(rubrik, jenisNama, roster, jumlah);
+export async function unduhTemplate(rubrik: RubrikVersi, jenisNama: string, roster: Siswa[], daftarPendekatan: KirPendekatanInfo[] = KIR_PENDEKATAN_BAWAAN) {
+  const isi = await buatTemplate(rubrik, jenisNama, roster, daftarPendekatan);
   const blob = new Blob([isi as BlobPart], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -312,7 +338,8 @@ function tanggal(v: unknown): string | null {
 export async function bacaTemplate(
   file: File,
   ambilRubrik: (id: string) => Promise<RubrikVersi>,
-  roster: Siswa[]
+  roster: Siswa[],
+  daftarPendekatan: KirPendekatanInfo[] = KIR_PENDEKATAN_BAWAAN
 ): Promise<HasilBaca> {
   if (!/\.xlsx$/i.test(file.name)) throw new Error('Gunakan file .xlsx dari template KIR.');
   if (file.size > 5 * 1024 * 1024) throw new Error('Ukuran file maksimal 5 MB.');
@@ -376,7 +403,8 @@ export async function bacaTemplate(
     const judul = teksSel(nilai.judul);
     if (!judul) masalah.push('Judul kosong');
     const pendekatanMentah = teksSel(nilai.pendekatan);
-    const pendekatan = (KIR_PENDEKATAN.find((p) => p.toLowerCase() === pendekatanMentah.toLowerCase()) || '') as KirPendekatan;
+    const kodeCocok = kirKodePendekatan(pendekatanMentah, daftarPendekatan);
+    const pendekatan = (daftarPendekatan.find((p) => p.aktif !== false && p.kode === kodeCocok)?.kode || '') as KirPendekatan;
     if (!pendekatan) masalah.push(pendekatanMentah ? `Pendekatan "${pendekatanMentah}" tidak dikenal` : 'Pendekatan kosong');
     const tgl = tanggal(nilai.tanggal);
     if (!tgl) masalah.push('Format tanggal tidak dikenal');
@@ -421,7 +449,7 @@ function gayaHeader(ws: XLSX.WorkSheet, kolom: number) {
   }
 }
 
-export function unduhRekap(rows: Penilaian[]) {
+export function unduhRekap(rows: Penilaian[], daftarPendekatan: KirPendekatanInfo[] = KIR_PENDEKATAN_BAWAAN) {
   const data = rows.map((r, i) => ({
     No: i + 1,
     Siswa: r.anggota.map((a) => a.nama).join(', '),
@@ -430,7 +458,7 @@ export function unduhRekap(rows: Penilaian[]) {
     Judul: r.judul,
     Jenis: r.rubrik?.jenis.nama ?? '',
     'Versi rubrik': r.rubrik?.versi ?? '',
-    Pendekatan: r.pendekatan,
+    Pendekatan: kirLabelVarian(kirKodePendekatan(r.pendekatan, daftarPendekatan), daftarPendekatan),
     Tanggal: String(r.tanggal_penilaian).slice(0, 10),
     Penguji: r.penilai_nama,
     Skor: r.total ?? '',

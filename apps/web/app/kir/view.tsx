@@ -15,11 +15,12 @@ import { DesktopFab } from '@/components/ui/DesktopFab';
 import { MobileFab, MobileList, MobileListItem, MobileSheet, MobileKV } from '@/components/mobile';
 import { useIsMobile } from '@/hooks/use-breakpoint';
 import {
-  KIR_LABEL_VARIAN,
-  KIR_PENDEKATAN,
+  KIR_PENDEKATAN_BAWAAN,
   kirBobot,
   kirDaftarIndikator,
   kirHitung,
+  kirKodePendekatan,
+  kirLabelVarian,
   kirMaksAspek,
   kirSkala,
   kirVarianCampuran,
@@ -27,6 +28,7 @@ import {
   type KirIndikator,
   type KirLevel,
   type KirPendekatan,
+  type KirPendekatanInfo,
   type KirSkorCampuran,
   type KirVarian,
   type RubrikVersi,
@@ -98,11 +100,11 @@ const today = () => {
   return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 };
 
-const emptyForm = (): FormState => ({
+const emptyForm = (pendekatan: string): FormState => ({
   anggota: [],
   judul: '',
   bidang: '',
-  pendekatan: 'Kuantitatif',
+  pendekatan,
   tanggal_penilaian: today(),
   skor: {},
   skor_campuran: {},
@@ -126,6 +128,7 @@ export default function KirView({ user }: { user: { roles?: string[]; role?: str
   const [tab, setTab] = useState<TabKey>('penilaian');
   const [rows, setRows] = useState<Penilaian[]>([]);
   const [jenis, setJenis] = useState<Jenis[]>([]);
+  const [pendekatan, setPendekatan] = useState<KirPendekatanInfo[]>(KIR_PENDEKATAN_BAWAAN);
   const cache = useRef(new Map<string, RubrikVersi>());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -152,7 +155,8 @@ export default function KirView({ user }: { user: { roles?: string[]; role?: str
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
-      const [list, daftarJenis] = await Promise.all([kirApi('penilaian'), kirApi('jenis')]);
+      const [list, daftarJenis, daftarPendekatan] = await Promise.all([kirApi('penilaian'), kirApi('jenis'), kirApi('pendekatan')]);
+      setPendekatan(daftarPendekatan?.length ? daftarPendekatan : KIR_PENDEKATAN_BAWAAN);
       setRows(list);
       setJenis(daftarJenis);
     } catch (e) {
@@ -194,7 +198,8 @@ export default function KirView({ user }: { user: { roles?: string[]; role?: str
       if (!row) {
         const j = jenisAktif.find((x) => x.id === jenisFilter) || jenisAktif[0];
         if (!j?.rubrik_aktif) return setError('Belum ada jenis penilaian yang aktif.');
-        return setForm({ state: emptyForm(), rubrik: await getRubrik(j.rubrik_aktif.id), jenis: j, penguji: user?.nama || '' });
+        const awal = pendekatan.find((p) => p.aktif !== false && !p.gabungan) || pendekatan[0];
+        return setForm({ state: emptyForm(awal?.kode || ''), rubrik: await getRubrik(j.rubrik_aktif.id), jenis: j, penguji: user?.nama || '' });
       }
       const rubrik = await getRubrik(row.rubrik_id);
       const j = jenis.find((x) => x.id === rubrik.jenis_id);
@@ -208,7 +213,7 @@ export default function KirView({ user }: { user: { roles?: string[]; role?: str
           anggota: row.anggota,
           judul: row.judul,
           bidang: row.bidang || '',
-          pendekatan: row.pendekatan,
+          pendekatan: kirKodePendekatan(row.pendekatan, pendekatan),
           tanggal_penilaian: String(row.tanggal_penilaian).slice(0, 10),
           skor: row.skor || {},
           skor_campuran: row.skor_campuran || {},
@@ -224,7 +229,7 @@ export default function KirView({ user }: { user: { roles?: string[]; role?: str
 
   const print = async (row: Penilaian) => {
     try {
-      cetakPenilaian(row, await getRubrik(row.rubrik_id));
+      cetakPenilaian(row, await getRubrik(row.rubrik_id), pendekatan);
     } catch (e) {
       setError(errorMessage(e));
     }
@@ -256,6 +261,7 @@ export default function KirView({ user }: { user: { roles?: string[]; role?: str
       <KirForm
         initial={form.state}
         penguji={form.penguji}
+        pendekatanList={pendekatan}
         rubrik={form.rubrik}
         jenis={form.jenis}
         jenisAktif={jenisAktif}
@@ -305,6 +311,7 @@ export default function KirView({ user }: { user: { roles?: string[]; role?: str
       ) : tab === 'rubrik' && isAdmin ? (
         <RubrikEditor
           jenis={jenis}
+          pendekatan={pendekatan}
           onChanged={async (msg) => {
             setNotice(msg);
             await refresh();
@@ -343,7 +350,7 @@ export default function KirView({ user }: { user: { roles?: string[]; role?: str
             <FilterSearch label="Pencarian" value={search} onChange={setSearch} placeholder="Cari nama atau judul" grow={1} />
             <FilterActions>
               <Button variant="outline" icon="import" onClick={() => setImporBuka(true)} disabled={!jenisAktif.length}>Import</Button>
-              <Button variant="outline" icon="export" onClick={() => unduhRekap(filtered)} disabled={!filtered.length}>Export</Button>
+              <Button variant="outline" icon="export" onClick={() => unduhRekap(filtered, pendekatan)} disabled={!filtered.length}>Export</Button>
             </FilterActions>
           </FilterToolbar>
 
@@ -352,6 +359,7 @@ export default function KirView({ user }: { user: { roles?: string[]; role?: str
             onClose={() => setImporBuka(false)}
             jenisAktif={jenisAktif}
             getRubrik={getRubrik}
+            pendekatan={pendekatan}
             muatRoster={muatRoster}
             onDone={(msg) => {
               setNotice(msg);
@@ -462,6 +470,7 @@ const muatRoster = () => {
 function KirForm({
   initial,
   penguji,
+  pendekatanList,
   rubrik: rubrikAwal,
   jenis: jenisAwal,
   jenisAktif,
@@ -471,6 +480,7 @@ function KirForm({
 }: {
   initial: FormState;
   penguji: string;
+  pendekatanList: KirPendekatanInfo[];
   rubrik: RubrikVersi;
   jenis: Jenis;
   jenisAktif: Jenis[];
@@ -499,7 +509,11 @@ function KirForm({
   const data = rubrik.data;
   const skala = useMemo(() => kirSkala(data), [data]);
   const daftar = useMemo(() => kirDaftarIndikator(data), [data]);
-  const hasil = useMemo(() => kirHitung(data, f.pendekatan, f.skor, f.skor_campuran, false), [data, f.pendekatan, f.skor, f.skor_campuran]);
+  const infoPendekatan = useMemo<KirPendekatanInfo>(
+    () => pendekatanList.find((p) => p.kode === f.pendekatan) || { kode: f.pendekatan, nama: f.pendekatan, gabungan: f.pendekatan === 'campuran' },
+    [pendekatanList, f.pendekatan]
+  );
+  const hasil = useMemo(() => kirHitung(data, infoPendekatan, f.skor, f.skor_campuran, false), [data, infoPendekatan, f.skor, f.skor_campuran]);
   const adaSkor = Object.values(f.skor).some((v) => typeof v === 'number') || Object.keys(f.skor_campuran).length > 0;
   const versiAktif = jenis.rubrik_aktif;
 
@@ -597,7 +611,7 @@ function KirForm({
         pendekatan: f.pendekatan,
         tanggal_penilaian: f.tanggal_penilaian,
         skor,
-        skor_campuran: f.pendekatan === 'Campuran' ? f.skor_campuran : null,
+        skor_campuran: infoPendekatan.gabungan ? f.skor_campuran : null,
         kekuatan: f.kekuatan,
         perbaikan: f.perbaikan,
         saran: f.saran,
@@ -694,8 +708,8 @@ function KirForm({
             </ModalField>
             <ModalField label="Pendekatan">
               <select value={f.pendekatan} onChange={(e) => set('pendekatan', e.target.value as KirPendekatan)}>
-                {KIR_PENDEKATAN.map((p) => (
-                  <option key={p} value={p}>{p}</option>
+                {pendekatanList.filter((p) => p.aktif !== false || p.kode === f.pendekatan).map((p) => (
+                  <option key={p.kode} value={p.kode}>{p.nama}</option>
                 ))}
               </select>
             </ModalField>
@@ -703,6 +717,21 @@ function KirForm({
               <DatePicker value={f.tanggal_penilaian} onChange={(v: string) => set('tanggal_penilaian', v)} />
             </ModalField>
           </div>
+        </section>
+
+        <section className="kir-card kir-section">
+          <h2 className="kir-h2">Keterangan skor</h2>
+          <table className="kir-keterangan">
+            <tbody>
+              {skala.map((l) => (
+                <tr key={l.skor}>
+                  <td className="kir-keterangan-skor">{l.skor}</td>
+                  <td className="kir-strong">{l.label}</td>
+                  <td className="kir-muted">{l.deskripsi || '-'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </section>
 
         {data.aspek.map((aspek, ai) => {
@@ -720,6 +749,8 @@ function KirForm({
                   ind={ind}
                   skala={skala}
                   pendekatan={f.pendekatan}
+                  gabungan={!!infoPendekatan.gabungan}
+                  daftarPendekatan={pendekatanList}
                   skor={f.skor[ind.no]}
                   efektif={hasil.skor[String(ind.no)]}
                   campuran={f.skor_campuran[ind.no] || {}}
@@ -799,6 +830,8 @@ function IndikatorRow({
   ind,
   skala,
   pendekatan,
+  gabungan,
+  daftarPendekatan,
   skor,
   efektif,
   campuran,
@@ -809,14 +842,19 @@ function IndikatorRow({
   ind: KirIndikator;
   skala: KirLevel[];
   pendekatan: KirPendekatan;
+  gabungan: boolean;
+  daftarPendekatan: KirPendekatanInfo[];
   skor?: number;
   efektif?: number;
   campuran: Partial<Record<KirVarian, number | null>>;
   onSkor: (v: number) => void;
   onCampuran: (varian: KirVarian, v: number) => void;
 }) {
-  const isCampuran = pendekatan === 'Campuran' && !!ind.varian;
-  const varian = kirVarianUntuk(ind, pendekatan);
+  const isCampuran = gabungan && !!ind.varian;
+  const varianKhusus = kirVarianUntuk(ind, pendekatan);
+  // Pendekatan baru yang belum diberi deskriptor di rubrik ini: tampilkan varian pertama
+  // yang ada agar item tetap bisa dinilai, dan beri tahu varian mana yang dipakai.
+  const varian = varianKhusus ?? (ind.varian ? kirVarianCampuran(ind)[0] ?? null : null);
   const deskriptor = ind.deskriptor || (varian ? ind.varian?.[varian] : undefined);
   const bobot = kirBobot(ind);
 
@@ -825,26 +863,45 @@ function IndikatorRow({
       <div className="kir-ind-head">
         <h3 className="kir-h3">{no}. {ind.nama}</h3>
         {bobot > 1 && <span className="kir-muted kir-small">Bobot {bobot}</span>}
+        {!isCampuran && ind.varian && varian && !varianKhusus && (
+          <span className="kir-muted kir-small">Deskriptor {kirLabelVarian(varian, daftarPendekatan)}</span>
+        )}
         {isCampuran && <span className="kir-strong kir-num">{efektif ?? '-'}</span>}
       </div>
 
       {!isCampuran && deskriptor && (
-        <div className="kir-levels" role="radiogroup" aria-label={`Skor indikator ${no}`}>
-          {skala.map((l, idx) => (
-            <button
-              key={l.skor}
-              type="button"
-              role="radio"
-              aria-checked={skor === l.skor}
-              className={`kir-level ${skor === l.skor ? 'on' : ''}`}
-              onClick={() => onSkor(l.skor)}
-            >
-              <span className="kir-level-score">{l.skor}</span>
-              <span className="kir-level-label">{l.label}</span>
-              <span className="kir-level-text">{deskriptor[idx]}</span>
-            </button>
-          ))}
-        </div>
+        <table className="kir-skor-tabel">
+          <thead>
+            <tr>
+              <th>Deskripsi</th>
+              <th className="kir-skor-kol">Skor</th>
+              <th className="kir-centang-kol">Pilih</th>
+            </tr>
+          </thead>
+          <tbody>
+            {skala.map((l, idx) => {
+              const dipilih = skor === l.skor;
+              return (
+                <tr key={l.skor} className={dipilih ? 'on' : ''} onClick={() => onSkor(l.skor)}>
+                  <td>{deskriptor[idx]}</td>
+                  <td className="kir-skor-kol">
+                    <strong>{l.skor}</strong>
+                    <span className="kir-muted kir-small">{l.label}</span>
+                  </td>
+                  <td className="kir-centang-kol">
+                    <input
+                      type="checkbox"
+                      checked={dipilih}
+                      onChange={() => onSkor(l.skor)}
+                      onClick={(e) => e.stopPropagation()}
+                      aria-label={`Skor ${l.skor} (${l.label}) untuk indikator ${no}`}
+                    />
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
       )}
 
       {isCampuran && ind.varian && (
@@ -852,9 +909,9 @@ function IndikatorRow({
           {kirVarianCampuran(ind).map((v) => (
             <details key={v} className="kir-campuran-row">
               <summary>
-                <span>{KIR_LABEL_VARIAN[v]}</span>
+                <span>{kirLabelVarian(v, daftarPendekatan)}</span>
                 <span onClick={(e) => e.preventDefault()}>
-                  <SkorButtons skala={skala} value={campuran[v] ?? undefined} onPick={(s) => onCampuran(v, s)} label={`Skor ${KIR_LABEL_VARIAN[v]} indikator ${no}`} />
+                  <SkorButtons skala={skala} value={campuran[v] ?? undefined} onPick={(s) => onCampuran(v, s)} label={`Skor ${kirLabelVarian(v, daftarPendekatan)} indikator ${no}`} />
                 </span>
               </summary>
               <ol className="kir-campuran-desc">

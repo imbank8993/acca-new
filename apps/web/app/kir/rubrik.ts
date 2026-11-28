@@ -6,14 +6,15 @@
 import type { RubrikData } from '@acca/shared';
 
 export {
-  KIR_LABEL_VARIAN,
-  KIR_PENDEKATAN,
-  KIR_VARIAN,
+  KIR_PENDEKATAN_BAWAAN,
+  KIR_UMUM,
   kirBobot,
   kirDaftarIndikator,
   kirMaksAspek,
   kirSkala,
   kirHitung,
+  kirKodePendekatan,
+  kirLabelVarian,
   kirSkorMaks,
   kirValidasiRubrik,
   kirVarianCampuran,
@@ -26,6 +27,7 @@ export type {
   KirKategori,
   KirLevel,
   KirPendekatan,
+  KirPendekatanInfo,
   KirSkor,
   KirSkorCampuran,
   KirVarian,

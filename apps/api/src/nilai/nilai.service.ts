@@ -1196,7 +1196,9 @@ export class NilaiService {
       orderBy: { tanggal_penilaian: 'desc' },
       take: 100,
     });
-    return { ok: true, data: serializeBigInt(rows) };
+    // Nama pendekatan untuk tampilan & cetak (penilaian menyimpan kodenya).
+    const pendekatan = await this.prisma.kir_pendekatan.findMany({ select: { kode: true, nama: true, gabungan: true, aktif: true }, orderBy: { urutan: 'asc' } });
+    return { ok: true, data: serializeBigInt(rows), pendekatan };
   }
 
   async getSiswaPhotos() {
