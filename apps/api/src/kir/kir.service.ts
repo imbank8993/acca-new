@@ -445,6 +445,51 @@ export class KirService {
   }
 
   /**
+   * Impor hasil penilaian yang dikerjakan offline dari template Excel.
+   * Baris dinilai dengan versi rubrik yang tercatat di template (bukan rubrik
+   * aktif saat impor). Tiap baris divalidasi sama seperti input manual dan
+   * diproses sendiri-sendiri: baris yang gagal tidak menggagalkan yang lain.
+   * Baris dengan penguji, jenis, judul, dan siswa yang sama dengan penilaian
+   * yang sudah ada akan memperbarui penilaian itu, sehingga impor ulang file
+   * yang sama tidak membuat data ganda. Status Selesai bila semua indikator terisi.
+   */
+  async impor(body: any, user: any) {
+    const actor = this.actor(user);
+    const rubrik = await this.rubrikById(body?.rubrik_id);
+    const jenis = await this.jenisById(rubrik.jenis_id);
+    if (!jenis.aktif) throw new BadRequestException('Jenis penilaian ini sudah diarsipkan');
+    const baris = Array.isArray(body?.baris) ? body.baris : [];
+    if (!baris.length || baris.length > 200) throw new BadRequestException('Isi 1–200 baris penilaian');
+    const aktif = await this.tahunAktif();
+    const data = rubrik.data as unknown as RubrikData;
+    const hasil: { baris: number; ok: boolean; aksi?: 'ditambahkan' | 'diperbarui'; status?: string; error?: string }[] = [];
+
+    for (const [i, row] of baris.entries()) {
+      const nomor = Number.isInteger(row?.baris) ? row.baris : i + 1;
+      try {
+        if (!row || typeof row !== 'object' || Array.isArray(row)) throw new BadRequestException('Format baris tidak valid');
+        const lengkap = rubrikError(() => kirHitung(data, row.pendekatan, row.skor, null, false)).lengkap;
+        const fields = await this.fields({ ...row, skor_campuran: null, status: lengkap ? 'Selesai' : 'Draf' }, rubrik);
+        const kunci = fields.anggota.map((a: Siswa) => a.nisn).sort().join(',');
+        const kandidat = await this.prisma.kir_penilaian.findMany({
+          where: { penilai_id: actor.id, judul: fields.judul, rubrik: { jenis_id: jenis.id } },
+          select: { id: true, anggota: true },
+        });
+        const sama = kandidat.find((k) => ((k.anggota as any[]) || []).map((a) => a?.nisn).sort().join(',') === kunci);
+        if (sama) {
+          await this.prisma.kir_penilaian.updateMany({ where: { id: sama.id, penilai_id: actor.id }, data: fields });
+        } else {
+          await this.prisma.kir_penilaian.create({ data: { ...fields, ...aktif, penilai_id: actor.id, penilai_nama: actor.name } });
+        }
+        hasil.push({ baris: nomor, ok: true, aksi: sama ? 'diperbarui' : 'ditambahkan', status: fields.status });
+      } catch (e: any) {
+        hasil.push({ baris: nomor, ok: false, error: e?.message || 'Gagal menyimpan baris' });
+      }
+    }
+    return { ok: true, data: hasil };
+  }
+
+  /**
    * Penilaian tetap memakai versi rubriknya sendiri. Dengan
    * `pakai_rubrik_aktif: true` penilaian dipindah ke rubrik aktif — skor harus
    * dikirim ulang sesuai rubrik tersebut.

@@ -306,8 +306,9 @@ export function kirHitung(
       if (!ind.varian) continue;
       const key = String(ind.no);
       const avg = kirRataBulat(Object.values(skorCampuran[key] || {}).filter(skorValid), skala);
-      if (avg == null) delete skor[key];
-      else skor[key] = avg;
+      // Tanpa skor per deskriptor, skor indikator yang diisi langsung tetap dipakai
+      // (mis. hasil impor Excel yang hanya punya satu kolom per indikator).
+      if (avg != null) skor[key] = avg;
     }
   }
 

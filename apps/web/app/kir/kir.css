@@ -198,6 +198,17 @@
 .kir-terpilih li span:first-child { flex: 1; min-width: 0; font-weight: 500; }
 .kir-terpilih button { border: 0; background: none; color: var(--n-muted, #64748b); cursor: pointer; padding: 2px 6px; }
 
+/* Import Excel */
+.kir-impor-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.kir-impor-row select {
+  min-width: 200px; height: var(--mdl-h-control, 38px); border: 1px solid var(--n-border, #cbd5e1);
+  border-radius: 8px; padding: 0 10px; font: inherit; color: inherit; background: var(--n-card, #fff);
+}
+.kir-impor-pratinjau p { margin: 0 0 8px; }
+.kir-impor-tabel { max-height: 340px; overflow: auto; border: 1px solid var(--n-border, #e2e8f0); border-radius: 10px; }
+.kir-teks-gagal { color: #b91c1c; }
+.kir-teks-ok { color: #15803d; font-weight: 600; }
+
 /* --------------------------------- Responsif ------------------------------- */
 @media (max-width: 1024px) {
   .kir-layout { grid-template-columns: 1fr; }

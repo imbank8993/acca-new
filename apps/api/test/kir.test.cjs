@@ -74,7 +74,8 @@ test('mixed approach averages relevant descriptors and rounds half up', () => {
   assert.equal(r.skor['9'], 4);
   assert.equal(r.skor['10'], 2);
   assert.equal(r.total, 77);
-  assert.equal(kirHitung(RUBRIK_BAWAAN, 'Campuran', full(4), { 8: { kuantitatif: 4 } }).lengkap, false);
+  const tanpa910 = full(4); delete tanpa910['9']; delete tanpa910['10'];
+  assert.equal(kirHitung(RUBRIK_BAWAAN, 'Campuran', tanpa910, { 8: { kuantitatif: 4 } }).lengkap, false);
   assert.throws(() => kirHitung(RUBRIK_BAWAAN, 'Campuran', full(4), { 9: { kuantitatif: 4 } }));
   assert.throws(() => kirHitung(RUBRIK_BAWAAN, 'Campuran', full(4), { 1: { umum: 4 } }));
 });
@@ -433,6 +434,55 @@ test('admins pick examiners per user; examiners get the KIR page through page_ov
   assert.deepEqual(clone(prisma.users[0].page_overrides), { add: ['inventaris'], remove: [], pinned: true });
   assert.equal((await service.daftarPenguji(admin)).data.length, 1);
   await assert.rejects(service.hapusPenguji('99', admin), NotFound);
+});
+
+test('offline Excel import: per-row validation, Draf/Selesai, re-import updates instead of duplicating', async () => {
+  const { prisma, service, proposal } = await siap();
+  const rubrikId = prisma.rubrik[0].id;
+  const g = { authId: 'g-a', nama: 'Guru A', roles: ['GURU'] };
+  const baris = [
+    { baris: 2, anggota: [{ nisn: '2' }, { nisn: '1' }], judul: 'Air', pendekatan: 'Kuantitatif', tanggal_penilaian: '2026-11-20', skor: full(3) },
+    { baris: 3, anggota: [{ nisn: '1' }], judul: 'Tanah', pendekatan: 'R&D', skor: { 1: 4 } },
+    { baris: 4, anggota: [{ nisn: 'X' }], judul: 'Fiktif', pendekatan: 'Kualitatif', skor: {} },
+    { baris: 5, anggota: [{ nisn: '1' }], judul: 'Skor salah', pendekatan: 'Kualitatif', skor: { 1: 9 } },
+  ];
+  const r1 = clone((await service.impor({ rubrik_id: rubrikId, baris }, g)).data);
+  assert.deepEqual(r1.map((r) => [r.baris, r.ok, r.aksi ?? null, r.status ?? null]), [
+    [2, true, 'ditambahkan', 'Selesai'],
+    [3, true, 'ditambahkan', 'Draf'],
+    [4, false, null, null],
+    [5, false, null, null],
+  ]);
+  assert.match(r1[2].error, /kelas reguler/);
+  assert.equal(prisma.rows.length, 2);
+  assert.equal(prisma.rows[0].penilai_id, 'g-a');
+  assert.equal(prisma.rows[0].kelas, 'XI A, XI B');
+  assert.equal(prisma.rows[0].nilai_akhir, 75);
+
+  // Impor ulang: urutan siswa berbeda tetap dianggap penilaian yang sama.
+  const ulang = [{ ...baris[0], anggota: [{ nisn: '1' }, { nisn: '2' }], skor: full(4) }, { ...baris[1], skor: full(2) }];
+  const r2 = clone((await service.impor({ rubrik_id: rubrikId, baris: ulang }, g)).data);
+  assert.deepEqual(r2.map((r) => [r.aksi, r.status]), [['diperbarui', 'Selesai'], ['diperbarui', 'Selesai']]);
+  assert.equal(prisma.rows.length, 2);
+  assert.equal(prisma.rows[0].nilai_akhir, 100);
+
+  // Penguji lain mengimpor judul & siswa yang sama → penilaian terpisah miliknya.
+  await service.impor({ rubrik_id: rubrikId, baris: [baris[0]] }, { authId: 'g-b', nama: 'Guru B', roles: ['GURU'] });
+  assert.equal(prisma.rows.length, 3);
+
+  await assert.rejects(service.impor({ rubrik_id: rubrikId, baris: [] }, g), BadRequest);
+  await assert.rejects(service.impor({ rubrik_id: 'x', baris }, g), BadRequest);
+  await service.buatJenis({ nama: 'Laporan' }, admin);
+  await service.ubahJenis(proposal.id, { aktif: false }, admin);
+  await assert.rejects(service.impor({ rubrik_id: rubrikId, baris }, g), /diarsipkan/);
+});
+
+test('mixed approach accepts a direct indicator score when no per-descriptor scores are given', () => {
+  const h = kirHitung(RUBRIK_BAWAAN, 'Campuran', full(4), null);
+  assert.equal(h.lengkap, true);
+  assert.equal(h.total, 80);
+  // Skor per deskriptor tetap diutamakan bila diisi.
+  assert.equal(kirHitung(RUBRIK_BAWAAN, 'Campuran', full(4), { 8: { kuantitatif: 1, kualitatif: 2 } }).skor['8'], 2);
 });
 
 /* --------------------------------- migrasi ---------------------------------- */

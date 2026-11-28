@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Swal from 'sweetalert2';
 import { ActionButton, ActionGroup } from '@/components/ui/ActionButtons';
 import { Button } from '@/components/ui/Button';
-import { FilterToolbar, FilterSearch, FilterSelect } from '@/components/ui/FilterToolbar';
+import { FilterToolbar, FilterSearch, FilterSelect, FilterActions } from '@/components/ui/FilterToolbar';
 import { Spinner } from '@/components/ui/Spinner';
 import { Tab, type TabItem } from '@/components/ui/Tab';
 import { ModalField } from '@/components/ui/Modal';
@@ -34,6 +34,8 @@ import {
 import { cetakPenilaian } from './print';
 import RubrikEditor from './rubrik-editor';
 import PengujiTab from './penguji';
+import ImporModal from './impor';
+import { unduhRekap } from './excel';
 import { errorMessage, kirApi } from './api';
 import './kir.css';
 
@@ -136,6 +138,7 @@ export default function KirView({ user }: { user: { roles?: string[]; role?: str
 
   const [form, setForm] = useState<{ state: FormState; rubrik: RubrikVersi; jenis: Jenis; penguji: string } | null>(null);
   const [sheet, setSheet] = useState<Penilaian | null>(null);
+  const [imporBuka, setImporBuka] = useState(false);
   const isMobile = useIsMobile();
 
   const getRubrik = useCallback(async (id: string) => {
@@ -338,7 +341,23 @@ export default function KirView({ user }: { user: { roles?: string[]; role?: str
               ]}
             />
             <FilterSearch label="Pencarian" value={search} onChange={setSearch} placeholder="Cari nama atau judul" grow={1} />
+            <FilterActions>
+              <Button variant="outline" icon="import" onClick={() => setImporBuka(true)} disabled={!jenisAktif.length}>Import</Button>
+              <Button variant="outline" icon="export" onClick={() => unduhRekap(filtered)} disabled={!filtered.length}>Export</Button>
+            </FilterActions>
           </FilterToolbar>
+
+          <ImporModal
+            open={imporBuka}
+            onClose={() => setImporBuka(false)}
+            jenisAktif={jenisAktif}
+            getRubrik={getRubrik}
+            muatRoster={muatRoster}
+            onDone={(msg) => {
+              setNotice(msg);
+              refresh();
+            }}
+          />
 
           {loading ? (
             <div className="kir-card kir-loading"><Spinner variant="buble" size={28} /></div>

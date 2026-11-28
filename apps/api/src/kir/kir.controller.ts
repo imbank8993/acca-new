@@ -24,6 +24,7 @@ export class KirController {
   @Get('siswa') siswa() { return this.service.siswa(); }
   @Get('penilaian') list(@Query() query: any, @Req() req: any) { return this.service.list(query, req.user); }
   @Get('penilaian/:id') detail(@Param('id') id: string, @Req() req: any) { return this.service.detail(id, req.user); }
+  @Post('penilaian/impor') impor(@Body() body: any, @Req() req: any) { return this.service.impor(body, req.user); }
   @Post('penilaian') create(@Body() body: any, @Req() req: any) { return this.service.create(body, req.user); }
   @Patch('penilaian/:id') update(@Param('id') id: string, @Body() body: any, @Req() req: any) { return this.service.update(id, body, req.user); }
   @Delete('penilaian/:id') remove(@Param('id') id: string, @Req() req: any) { return this.service.remove(id, req.user); }
