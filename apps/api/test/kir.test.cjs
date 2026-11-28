@@ -218,7 +218,7 @@ function fakePrisma() {
         jenis
           .filter((j) => cocok(j, where))
           .sort((a, b) => a.urutan - b.urutan)
-          .map((j) => ({ ...j, rubrik: rubrik.filter((r) => r.jenis_id === j.id && r.aktif).map(({ id: rid, versi }) => ({ id: rid, versi })) })),
+          .map((j) => ({ ...j, rubrik: rubrik.filter((r) => r.jenis_id === j.id && r.aktif).map(({ id: rid, versi, data }) => ({ id: rid, versi, data })) })),
       create: async ({ data }) => { const j = { id: id(), aktif: true, urutan: 0, created_at: new Date(), ...data }; jenis.push(j); return j; },
       update: async ({ where, data }) => Object.assign(jenis.find((j) => j.id === where.id), data),
     },
@@ -540,6 +540,29 @@ test('approaches come from the database: admins add, rename and deactivate; rubr
   await service.buatPendekatan({ nama: 'Multi Metode', gabungan: true }, admin);
   const h = shared.kirHitung(RUBRIK_BAWAAN, { kode: 'multi_metode', nama: 'Multi Metode', gabungan: true }, full(4), { 9: { umum: 4, rnd: 1 } });
   assert.equal(h.skor['9'], 3);
+});
+
+test('a new assessment type starts with an empty rubric and cannot be used until items are added', async () => {
+  const { prisma, service, body } = await siap();
+  const baru = (await service.buatJenis({ nama: 'Seminar Hasil' }, admin)).data;
+  const rb = prisma.rubrik.find((r) => r.jenis_id === baru.id);
+  assert.equal(rb.versi, 1);
+  assert.equal(rb.data.judul, 'Seminar Hasil');
+  assert.deepEqual(clone(rb.data.aspek), []);
+  assert.deepEqual(clone(rb.data.kategori), []);
+  assert.deepEqual(clone(rb.data.skala).map((l) => [l.skor, l.deskripsi]), [[4, ''], [3, ''], [2, ''], [1, '']]);
+  // Deskripsi kosong tidak diisi otomatis dari label standar.
+  assert.deepEqual(clone(shared.kirSkala(rb.data)).map((l) => l.deskripsi), ['', '', '', '']);
+
+  const daftar = clone((await service.daftarJenis(admin)).data);
+  assert.deepEqual(daftar.map((j) => [j.nama, j.siap, j.jumlah_item]), [['Proposal KIR', true, 20], ['Seminar Hasil', false, 0]]);
+  await assert.rejects(service.create(body({ jenis_id: baru.id, skor: {} }), guru('a')), /belum memiliki item/);
+
+  const r = { ...clone(rb.data), aspek: [{ kode: 'A', nama: 'Presentasi', indikator: [{ nama: 'Kejelasan', deskriptor: ['a', 'b', 'c', 'd'] }] }], kategori: [{ min: 0, label: 'Selesai', keputusan: '' }] };
+  await service.simpanRubrik({ jenis_id: baru.id, data: r }, admin);
+  assert.equal(clone((await service.daftarJenis(admin)).data)[1].siap, true);
+  const ok = (await service.create(body({ jenis_id: baru.id, skor: { 1: 4 }, status: 'Selesai' }), guru('a'))).data;
+  assert.equal(ok.nilai_akhir, 100);
 });
 
 /* --------------------------------- migrasi ---------------------------------- */

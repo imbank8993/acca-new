@@ -49,6 +49,9 @@ export type Jenis = {
   aktif: boolean;
   urutan: number;
   rubrik_aktif: { id: string; versi: number } | null;
+  jumlah_item?: number;
+  /** Rubrik aktif sudah punya item penilaian. */
+  siap?: boolean;
 };
 
 export type Penilaian = {
@@ -170,7 +173,7 @@ export default function KirView({ user }: { user: { roles?: string[]; role?: str
     refresh();
   }, [refresh]);
 
-  const jenisAktif = jenis.filter((j) => j.aktif && j.rubrik_aktif);
+  const jenisAktif = jenis.filter((j) => j.aktif && j.rubrik_aktif && j.siap !== false);
   const banyakJenis = jenis.length > 1;
   const kelasOpsi = useMemo(
     () => [...new Set(rows.flatMap((r) => r.kelas.split(', ')))].filter(Boolean).sort(urutKelas),
@@ -378,7 +381,6 @@ export default function KirView({ user }: { user: { roles?: string[]; role?: str
                     <tr>
                       <th className="kir-num">No</th>
                       <th>Siswa</th>
-                      <th>Kelas</th>
                       <th>Judul</th>
                       {banyakJenis && <th>Jenis</th>}
                       <th>Tanggal</th>
@@ -392,8 +394,14 @@ export default function KirView({ user }: { user: { roles?: string[]; role?: str
                     {filtered.map((r, i) => (
                       <tr key={r.id}>
                         <td className="kir-num kir-muted">{i + 1}</td>
-                        <td className="kir-strong">{r.anggota.map((a) => a.nama).join(', ')}</td>
-                        <td className="kir-nowrap">{r.kelas}</td>
+                        <td className="kir-siswa-sel">
+                          {r.anggota.map((a) => (
+                            <div key={a.nisn}>
+                              <span className="kir-strong">{a.nama}</span>
+                              {a.kelas && <span className="kir-muted kir-small"> · {a.kelas}</span>}
+                            </div>
+                          ))}
+                        </td>
                         <td><div className="kir-judul" title={r.judul}>{r.judul}</div></td>
                         {banyakJenis && <td className="kir-nowrap">{r.rubrik?.jenis.nama ?? '-'}</td>}
                         <td className="kir-nowrap">{tanggalText(r.tanggal_penilaian)}</td>

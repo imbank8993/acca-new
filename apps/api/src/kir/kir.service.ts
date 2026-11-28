@@ -1,6 +1,6 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import { KIR_PENDEKATAN_BAWAAN, KIR_UMUM, KirRubrikError, kirHitung, kirKodePendekatan, kirSkorMaks, kirValidasiRubrik, type KirPendekatanInfo, type RubrikData } from '@acca/shared';
+import { KIR_PENDEKATAN_BAWAAN, KIR_UMUM, KirRubrikError, kirDaftarIndikator, kirHitung, kirKodePendekatan, kirSkorMaks, kirValidasiRubrik, type KirPendekatanInfo, type RubrikData } from '@acca/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { RUBRIK_BAWAAN } from './kir-rubrik-bawaan';
 
@@ -134,9 +134,18 @@ export class KirService {
     const rows = await this.prisma.kir_jenis.findMany({
       where: isAdmin(user) ? {} : { aktif: true },
       orderBy: [{ urutan: 'asc' }, { created_at: 'asc' }],
-      include: { rubrik: { where: { aktif: true }, select: { id: true, versi: true } } },
+      include: { rubrik: { where: { aktif: true }, select: { id: true, versi: true, data: true } } },
     });
-    return { ok: true, data: rows.map(({ rubrik, ...j }) => ({ ...j, rubrik_aktif: rubrik[0] || null })) };
+    // `siap` = rubrik aktif sudah punya item penilaian; jenis yang belum siap
+    // tidak ditawarkan kepada penguji.
+    return {
+      ok: true,
+      data: rows.map(({ rubrik, ...j }) => {
+        const aktif = rubrik[0];
+        const jumlahItem = aktif ? kirDaftarIndikator(aktif.data as unknown as RubrikData).length : 0;
+        return { ...j, rubrik_aktif: aktif ? { id: aktif.id, versi: aktif.versi } : null, jumlah_item: jumlahItem, siap: jumlahItem > 0 };
+      }),
+    };
   }
 
   private async namaJenis(nama: unknown, kecuali?: string) {
@@ -148,13 +157,23 @@ export class KirService {
     return n;
   }
 
-  /** Jenis baru; rubrik versi 1 disalin dari rubrik aktif jenis lain atau rubrik bawaan. */
+  /**
+   * Jenis baru dimulai dengan rubrik kosong: hanya skala skor 4–1 (tanpa
+   * deskripsi); aspek, item, dan kategori diisi admin. `salin_dari` (opsional)
+   * menyalin rubrik aktif jenis lain.
+   */
   async buatJenis(body: any, user: any) {
     this.ensureAdmin(user);
     const actor = this.actor(user);
     await this.pastikanJenis();
     const nama = await this.namaJenis(body?.nama);
-    let data: RubrikData = RUBRIK_BAWAAN;
+    let data: RubrikData = {
+      judul: nama,
+      petunjuk: '',
+      skala: RUBRIK_BAWAAN.skala!.map(({ skor, label }) => ({ skor, label, deskripsi: '' })),
+      aspek: [],
+      kategori: [],
+    };
     if (body?.salin_dari) data = (await this.rubrikAktif(body.salin_dari)).data as any;
     const jenis = await this.prisma.$transaction(async (tx) => {
       const last = await tx.kir_jenis.findFirst({ orderBy: { urutan: 'desc' }, select: { urutan: true } });
@@ -440,6 +459,8 @@ export class KirService {
     if (!infoPendekatan || (infoPendekatan.aktif === false && kodePendekatan !== lama))
       throw new BadRequestException('Pendekatan penelitian tidak valid');
     const pendekatan = infoPendekatan.kode;
+    if (!kirDaftarIndikator(rubrik.data as RubrikData).length)
+      throw new BadRequestException('Rubrik jenis penilaian ini belum memiliki item penilaian. Lengkapi rubriknya dulu.');
 
     if (!Array.isArray(body?.anggota) || body.anggota.length < 1 || body.anggota.length > MAKS_ANGGOTA)
       throw new BadRequestException(`Pilih 1–${MAKS_ANGGOTA} siswa`);

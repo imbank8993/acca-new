@@ -222,9 +222,9 @@ export default function RubrikEditor({
     const res = await tanyaNama({ judul: 'Tambah jenis penilaian', label: 'Nama jenis penilaian', placeholder: 'Contoh: Laporan Akhir', tombol: 'Tambah' });
     if (!res) return;
     await jalankan(async () => {
-      const j = await kirApi('jenis', 'POST', { nama: res.nama, salin_dari: (pilih || jenis[0])?.id });
+      const j = await kirApi('jenis', 'POST', { nama: res.nama });
       setBukaId(j.id);
-      return `${j.nama} ditambahkan.`;
+      return `${j.nama} ditambahkan. Lengkapi aspek, item penilaian, dan kategori nilainya.`;
     });
   };
 
@@ -382,6 +382,7 @@ export default function RubrikEditor({
                 <span className="kir-rubrik-nama">{j.nama}</span>
                 <span className="kir-muted kir-small">Versi {j.rubrik_aktif?.versi ?? '-'}</span>
                 {!j.aktif && <span className="kir-badge draft">Nonaktif</span>}
+                {j.aktif && j.siap === false && <span className="kir-badge draft">Belum ada item</span>}
               </button>
               <ActionGroup>
                 <ActionButton action="edit" tooltip="Ubah nama" onClick={() => gantiNama(j)} disabled={busy} />
@@ -513,6 +514,9 @@ export default function RubrikEditor({
                     );
                   })}
         
+                  {!draft.aspek.length && (
+                    <div className="kir-card kir-empty">Belum ada aspek dan item penilaian. Tambahkan lewat tombol di bawah.</div>
+                  )}
                   {draft.aspek.length < 8 && (
                     <button
                       type="button"
@@ -525,6 +529,7 @@ export default function RubrikEditor({
         
                   <section className="kir-card kir-section">
                     <h2 className="kir-h2">Kategori nilai</h2>
+                    {!draft.kategori.length && <p className="kir-muted kir-small">Belum ada kategori nilai, mis. 86 = Sangat baik, 71 = Baik.</p>}
                     <div className="kir-ed-kat">
                       <div className="kir-ed-kat-head">
                         <span>Nilai minimal</span>
