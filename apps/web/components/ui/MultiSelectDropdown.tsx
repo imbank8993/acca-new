@@ -9,6 +9,8 @@ export type MultiSelectOption<T extends string | number = string> = {
     value: T;
     label: string;
     disabled?: boolean;
+    /** Keterangan kecil di kanan label, mis. kelas siswa. Ikut dicari bila `searchable`. */
+    hint?: string;
 };
 
 export interface MultiSelectDropdownProps<T extends string | number = string> {
@@ -24,6 +26,11 @@ export interface MultiSelectDropdownProps<T extends string | number = string> {
     height?: string;
     minWidth?: string;
     showQuickActions?: boolean;
+    /** Tampilkan kotak cari di atas daftar — untuk opsi yang banyak (mis. ratusan siswa). */
+    searchable?: boolean;
+    searchPlaceholder?: string;
+    /** Batas jumlah pilihan; opsi lain dinonaktifkan setelah batas tercapai. */
+    maxSelected?: number;
 }
 
 export function MultiSelectDropdown<T extends string | number = string>({
@@ -39,8 +46,12 @@ export function MultiSelectDropdown<T extends string | number = string>({
     height = '40px',
     minWidth = '100%',
     showQuickActions = true,
+    searchable = false,
+    searchPlaceholder = 'Cari...',
+    maxSelected,
 }: MultiSelectDropdownProps<T>) {
     const [isOpen, setIsOpen] = useState(false);
+    const [query, setQuery] = useState('');
     const [mounted, setMounted] = useState(false);
     const [coords, setCoords] = useState<{
         top: number;
@@ -92,6 +103,7 @@ export function MultiSelectDropdown<T extends string | number = string>({
         if (disabled) return;
         if (!isOpen) {
             updateCoords();
+            setQuery('');
         }
         setIsOpen(prev => !prev);
     };
@@ -176,10 +188,16 @@ export function MultiSelectDropdown<T extends string | number = string>({
     const toggleItem = (val: T) => {
         if (value.includes(val)) {
             onChange(value.filter(v => v !== val));
-        } else {
+        } else if (maxSelected === undefined || value.length < maxSelected) {
             onChange([...value, val]);
         }
     };
+
+    const kata = query.trim().toLowerCase();
+    const visibleOptions = searchable && kata
+        ? options.filter(o => o.label.toLowerCase().includes(kata) || (o.hint || '').toLowerCase().includes(kata))
+        : options;
+    const penuh = maxSelected !== undefined && value.length >= maxSelected;
 
     return (
         <div ref={wrapperRef} className={`uimsel-wrapper ${className}`.trim()} style={{ minWidth }}>
@@ -231,12 +249,24 @@ export function MultiSelectDropdown<T extends string | number = string>({
                             maxHeight: `${coords.maxHeight}px`,
                             transform: coords.isUpward ? 'translateY(-100%)' : 'none',
                             zIndex: 999999,
-                            ...(columns > 1
+                            ...(columns > 1 && !searchable
                                 ? { display: 'grid', gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }
                                 : { display: 'flex', flexDirection: 'column' }),
                         }}
                     >
-                        {options.map(opt => {
+                        {searchable && (
+                            <div className="uimsel-search">
+                                <input
+                                    type="text"
+                                    value={query}
+                                    autoFocus
+                                    onChange={e => setQuery(e.target.value)}
+                                    placeholder={searchPlaceholder}
+                                    aria-label={searchPlaceholder}
+                                />
+                            </div>
+                        )}
+                        {visibleOptions.map(opt => {
                             const selected = value.includes(opt.value);
                             return (
                                 <label
@@ -246,14 +276,16 @@ export function MultiSelectDropdown<T extends string | number = string>({
                                     <input
                                         type="checkbox"
                                         checked={selected}
-                                        disabled={opt.disabled}
+                                        disabled={opt.disabled || (penuh && !selected)}
                                         onChange={() => toggleItem(opt.value)}
                                         className="uimsel-checkbox"
                                     />
                                     <span className="uimsel-item-label">{opt.label}</span>
+                                    {opt.hint && <span className="uimsel-item-hint">{opt.hint}</span>}
                                 </label>
                             );
                         })}
+                        {searchable && !visibleOptions.length && <div className="uimsel-empty">Tidak ditemukan</div>}
                     </div>,
                     document.body
                 )}

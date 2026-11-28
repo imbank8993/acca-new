@@ -88,6 +88,11 @@ export class NilaiController {
     return this.nilaiService.getSiswaApresiasi(req.user, nisn, query);
   }
 
+  @Get('siswa/kir')
+  async getSiswaKir(@Req() req: any, @Query('nisn') nisn: string) {
+    return this.nilaiService.getSiswaKir(req.user, nisn);
+  }
+
   @Get('siswa/students')
   @UseGuards(PegawaiGuard)
   async getSiswaStudents(@Req() req: any, @Query() query: any) {

@@ -7,16 +7,25 @@ import { Button } from '@/components/ui/Button';
 import { FilterToolbar, FilterSearch, FilterSelect } from '@/components/ui/FilterToolbar';
 import { Spinner } from '@/components/ui/Spinner';
 import { Tab, type TabItem } from '@/components/ui/Tab';
-import { MobileFab } from '@/components/mobile';
+import { ModalField } from '@/components/ui/Modal';
+import DetailHeader from '@/components/ui/DetailHeader';
+import MultiSelectDropdown from '@/components/ui/MultiSelectDropdown';
+import DatePicker from '@/components/ui/DatePicker';
 import { DesktopFab } from '@/components/ui/DesktopFab';
+import { MobileFab, MobileList, MobileListItem, MobileSheet, MobileKV } from '@/components/mobile';
+import { useIsMobile } from '@/hooks/use-breakpoint';
 import {
   KIR_LABEL_VARIAN,
   KIR_PENDEKATAN,
+  kirBobot,
   kirDaftarIndikator,
   kirHitung,
+  kirMaksAspek,
+  kirSkala,
   kirVarianCampuran,
   kirVarianUntuk,
   type KirIndikator,
+  type KirLevel,
   type KirPendekatan,
   type KirSkorCampuran,
   type KirVarian,
@@ -24,6 +33,7 @@ import {
 } from './rubrik';
 import { cetakPenilaian } from './print';
 import RubrikEditor from './rubrik-editor';
+import PengujiTab from './penguji';
 import { errorMessage, kirApi } from './api';
 import './kir.css';
 
@@ -101,9 +111,10 @@ const emptyForm = (): FormState => ({
 
 const nilaiText = (v: string | number | null) =>
   v == null ? '-' : Number(v).toLocaleString('id-ID', { maximumFractionDigits: 2 });
+const tanggalText = (v: string) => new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium' }).format(new Date(v));
 const urutKelas = (a: string, b: string) => a.localeCompare(b, 'id', { numeric: true });
 
-type TabKey = 'penilaian' | 'rubrik';
+type TabKey = 'penilaian' | 'rubrik' | 'penguji';
 
 export default function KirView({ user }: { user: { roles?: string[]; role?: string; nama?: string } }) {
   const isAdmin = [...(user?.roles || []), user?.role].some((r) =>
@@ -123,7 +134,9 @@ export default function KirView({ user }: { user: { roles?: string[]; role?: str
   const [statusFilter, setStatusFilter] = useState('');
   const [search, setSearch] = useState('');
 
-  const [form, setForm] = useState<{ state: FormState; rubrik: RubrikVersi; jenis: Jenis } | null>(null);
+  const [form, setForm] = useState<{ state: FormState; rubrik: RubrikVersi; jenis: Jenis; penguji: string } | null>(null);
+  const [sheet, setSheet] = useState<Penilaian | null>(null);
+  const isMobile = useIsMobile();
 
   const getRubrik = useCallback(async (id: string) => {
     const hit = cache.current.get(id);
@@ -151,6 +164,7 @@ export default function KirView({ user }: { user: { roles?: string[]; role?: str
   }, [refresh]);
 
   const jenisAktif = jenis.filter((j) => j.aktif && j.rubrik_aktif);
+  const banyakJenis = jenis.length > 1;
   const kelasOpsi = useMemo(
     () => [...new Set(rows.flatMap((r) => r.kelas.split(', ')))].filter(Boolean).sort(urutKelas),
     [rows]
@@ -172,11 +186,12 @@ export default function KirView({ user }: { user: { roles?: string[]; role?: str
   const openForm = async (row?: Penilaian) => {
     setError('');
     setNotice('');
+    setSheet(null);
     try {
       if (!row) {
         const j = jenisAktif.find((x) => x.id === jenisFilter) || jenisAktif[0];
         if (!j?.rubrik_aktif) return setError('Belum ada jenis penilaian yang aktif.');
-        return setForm({ state: emptyForm(), rubrik: await getRubrik(j.rubrik_aktif.id), jenis: j });
+        return setForm({ state: emptyForm(), rubrik: await getRubrik(j.rubrik_aktif.id), jenis: j, penguji: user?.nama || '' });
       }
       const rubrik = await getRubrik(row.rubrik_id);
       const j = jenis.find((x) => x.id === rubrik.jenis_id);
@@ -184,6 +199,7 @@ export default function KirView({ user }: { user: { roles?: string[]; role?: str
       setForm({
         rubrik,
         jenis: j,
+        penguji: row.penilai_nama,
         state: {
           id: row.id,
           anggota: row.anggota,
@@ -212,6 +228,7 @@ export default function KirView({ user }: { user: { roles?: string[]; role?: str
   };
 
   const remove = async (row: Penilaian) => {
+    setSheet(null);
     const res = await Swal.fire({
       title: 'Hapus penilaian ini?',
       text: row.judul,
@@ -235,6 +252,7 @@ export default function KirView({ user }: { user: { roles?: string[]; role?: str
     return (
       <KirForm
         initial={form.state}
+        penguji={form.penguji}
         rubrik={form.rubrik}
         jenis={form.jenis}
         jenisAktif={jenisAktif}
@@ -252,6 +270,7 @@ export default function KirView({ user }: { user: { roles?: string[]; role?: str
   const tabs: TabItem<TabKey>[] = [
     { key: 'penilaian', label: 'Penilaian', icon: 'journal-check' },
     { key: 'rubrik', label: 'Rubrik', icon: 'list-check' },
+    { key: 'penguji', label: 'Penguji', icon: 'person-check' },
   ];
 
   return (
@@ -278,7 +297,9 @@ export default function KirView({ user }: { user: { roles?: string[]; role?: str
         </div>
       )}
 
-      {tab === 'rubrik' && isAdmin ? (
+      {tab === 'penguji' && isAdmin ? (
+        <PengujiTab onChanged={setNotice} />
+      ) : tab === 'rubrik' && isAdmin ? (
         <RubrikEditor
           jenis={jenis}
           onChanged={async (msg) => {
@@ -289,7 +310,7 @@ export default function KirView({ user }: { user: { roles?: string[]; role?: str
       ) : (
         <>
           <FilterToolbar>
-            {jenis.length > 1 && (
+            {banyakJenis && (
               <FilterSelect
                 label="Jenis"
                 icon="journal-text"
@@ -316,39 +337,43 @@ export default function KirView({ user }: { user: { roles?: string[]; role?: str
                 { value: 'Draf', label: 'Draf' },
               ]}
             />
-            <FilterSearch label="Pencarian" value={search} onChange={setSearch} placeholder="Cari nama atau judul" />
+            <FilterSearch label="Pencarian" value={search} onChange={setSearch} placeholder="Cari nama atau judul" grow={1} />
           </FilterToolbar>
 
-          <div className="kir-card">
-            {loading ? (
-              <div className="kir-loading"><Spinner variant="buble" size={28} /></div>
-            ) : (
-              <div className="kir-table-wrap">
+          {loading ? (
+            <div className="kir-card kir-loading"><Spinner variant="buble" size={28} /></div>
+          ) : !filtered.length ? (
+            <div className="kir-card kir-empty">Belum ada penilaian.</div>
+          ) : !isMobile ? (
+              <div className="kir-card kir-table-wrap">
                 <table className="kir-table">
                   <thead>
                     <tr>
-                      <th style={{ width: 45, textAlign: 'center' }}>No</th>
+                      <th className="kir-num">No</th>
                       <th>Siswa</th>
+                      <th>Kelas</th>
                       <th>Judul</th>
-                      {jenis.length > 1 && <th>Jenis</th>}
-                      <th style={{ textAlign: 'center' }}>Nilai</th>
+                      {banyakJenis && <th>Jenis</th>}
+                      <th>Tanggal</th>
+                      {isAdmin && <th>Penguji</th>}
+                      <th className="kir-num">Nilai</th>
                       <th>Status</th>
-                      <th style={{ textAlign: 'center', width: 130 }}>Aksi</th>
+                      <th className="kir-aksi">Aksi</th>
                     </tr>
                   </thead>
                   <tbody>
                     {filtered.map((r, i) => (
                       <tr key={r.id}>
-                        <td style={{ textAlign: 'center', color: 'var(--n-muted)' }}>{i + 1}</td>
-                        <td>
-                          <div className="kir-title">{r.anggota.map((a) => a.nama).join(', ')}</div>
-                          <div className="kir-sub">{r.kelas}{isAdmin ? ` | ${r.penilai_nama}` : ''}</div>
-                        </td>
+                        <td className="kir-num kir-muted">{i + 1}</td>
+                        <td className="kir-strong">{r.anggota.map((a) => a.nama).join(', ')}</td>
+                        <td className="kir-nowrap">{r.kelas}</td>
                         <td><div className="kir-judul" title={r.judul}>{r.judul}</div></td>
-                        {jenis.length > 1 && <td>{r.rubrik?.jenis.nama ?? '-'}</td>}
-                        <td style={{ textAlign: 'center' }}>
-                          <strong>{nilaiText(r.nilai_akhir)}</strong>
-                          {r.kategori && <div className="kir-sub">{r.kategori}</div>}
+                        {banyakJenis && <td className="kir-nowrap">{r.rubrik?.jenis.nama ?? '-'}</td>}
+                        <td className="kir-nowrap">{tanggalText(r.tanggal_penilaian)}</td>
+                        {isAdmin && <td>{r.penilai_nama}</td>}
+                        <td className="kir-num">
+                          <span className="kir-strong">{nilaiText(r.nilai_akhir)}</span>
+                          {r.kategori && <div className="kir-muted kir-small">{r.kategori}</div>}
                         </td>
                         <td><span className={`kir-badge ${r.status === 'Selesai' ? 'done' : 'draft'}`}>{r.status}</span></td>
                         <td>
@@ -360,25 +385,51 @@ export default function KirView({ user }: { user: { roles?: string[]; role?: str
                         </td>
                       </tr>
                     ))}
-                    {!filtered.length && (
-                      <tr>
-                        <td colSpan={7}>
-                          <div className="kir-empty">Belum ada penilaian.</div>
-                        </td>
-                      </tr>
-                    )}
                   </tbody>
                 </table>
               </div>
-            )}
-          </div>
+          ) : (
+                <MobileList>
+                  {filtered.map((r) => (
+                    <MobileListItem
+                      key={r.id}
+                      title={r.anggota.map((a) => a.nama).join(', ')}
+                      subtitle={`${r.kelas} | ${r.status === 'Selesai' ? `Nilai ${nilaiText(r.nilai_akhir)}` : 'Draf'}`}
+                      seed={r.anggota[0]?.nisn}
+                      onClick={() => setSheet(r)}
+                    />
+                  ))}
+                </MobileList>
+          )}
         </>
+      )}
+
+      {sheet && (
+        <MobileSheet
+          title={sheet.anggota.map((a) => a.nama).join(', ')}
+          subtitle={sheet.kelas}
+          onClose={() => setSheet(null)}
+          footer={
+            <>
+              <Button variant="outline" icon="print" onClick={() => print(sheet)}>Cetak</Button>
+              <Button variant="primary" icon="edit" onClick={() => openForm(sheet)}>Ubah</Button>
+            </>
+          }
+        >
+          <MobileKV label="Judul">{sheet.judul}</MobileKV>
+          {banyakJenis && <MobileKV label="Jenis">{sheet.rubrik?.jenis.nama ?? '-'}</MobileKV>}
+          <MobileKV label="Tanggal">{tanggalText(sheet.tanggal_penilaian)}</MobileKV>
+          <MobileKV label="Nilai">{nilaiText(sheet.nilai_akhir)}{sheet.kategori ? ` (${sheet.kategori})` : ''}</MobileKV>
+          <MobileKV label="Status">{sheet.status}</MobileKV>
+          {isAdmin && <MobileKV label="Penguji">{sheet.penilai_nama}</MobileKV>}
+          <button type="button" className="kir-sheet-hapus" onClick={() => remove(sheet)}>Hapus penilaian</button>
+        </MobileSheet>
       )}
     </div>
   );
 }
 
-/* ============================== PILIH SISWA ============================== */
+/* ============================== FORM PENILAIAN ============================== */
 
 let rosterCache: Promise<Siswa[]> | null = null;
 const muatRoster = () => {
@@ -389,72 +440,9 @@ const muatRoster = () => {
   return rosterCache;
 };
 
-function PilihSiswa({ value, onChange }: { value: Siswa[]; onChange: (v: Siswa[]) => void }) {
-  const [roster, setRoster] = useState<Siswa[] | null>(null);
-  const [error, setError] = useState('');
-  const [q, setQ] = useState('');
-
-  useEffect(() => {
-    let alive = true;
-    muatRoster()
-      .then((d) => alive && setRoster(d))
-      .catch((e) => alive && setError(errorMessage(e)));
-    return () => {
-      alive = false;
-    };
-  }, []);
-
-  const dipilih = new Set(value.map((v) => v.nisn));
-  const kata = q.trim().toLowerCase();
-  const hasil = kata
-    ? (roster || []).filter((s) => s.nama.toLowerCase().includes(kata) || s.nisn.includes(kata) || s.kelas.toLowerCase().includes(kata)).slice(0, 30)
-    : [];
-
-  const tambah = (s: Siswa) => {
-    if (!dipilih.has(s.nisn) && value.length < MAKS_ANGGOTA) onChange([...value, s]);
-    setQ('');
-  };
-  const hapus = (s: Siswa) => onChange(value.filter((v) => v.nisn !== s.nisn));
-
-  return (
-    <div className="kir-siswa">
-      {value.map((a) => (
-        <div key={a.nisn} className="kir-siswa-item">
-          <span>{a.nama}</span>
-          <small>{a.kelas}</small>
-          <button type="button" onClick={() => hapus(a)} aria-label={`Hapus ${a.nama}`}><i className="bi bi-x-lg" /></button>
-        </div>
-      ))}
-      {value.length < MAKS_ANGGOTA && (
-        <div className="kir-siswa-cari">
-          <input
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder={roster ? 'Ketik nama siswa' : 'Memuat data siswa...'}
-            disabled={!roster}
-          />
-          {kata && (
-            <div className="kir-siswa-hasil">
-              {hasil.map((s) => (
-                <button key={s.nisn} type="button" onClick={() => tambah(s)} disabled={dipilih.has(s.nisn)}>
-                  <span>{s.nama}</span>
-                  <small>{s.kelas}</small>
-                </button>
-              ))}
-              {!hasil.length && <div className="kir-siswa-kosong">Tidak ditemukan</div>}
-            </div>
-          )}
-        </div>
-      )}
-      {error && <small className="kir-error-text">{error}</small>}
-    </div>
-  );
-}
-
-/* ============================== FORM PENILAIAN ============================== */
-
 function KirForm({
   initial,
+  penguji,
   rubrik: rubrikAwal,
   jenis: jenisAwal,
   jenisAktif,
@@ -463,6 +451,7 @@ function KirForm({
   onSaved,
 }: {
   initial: FormState;
+  penguji: string;
   rubrik: RubrikVersi;
   jenis: Jenis;
   jenisAktif: Jenis[];
@@ -474,14 +463,42 @@ function KirForm({
   const [rubrik, setRubrik] = useState<RubrikVersi>(rubrikAwal);
   const [jenis, setJenis] = useState<Jenis>(jenisAwal);
   const [pindahRubrik, setPindahRubrik] = useState(false);
+  const [roster, setRoster] = useState<Siswa[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const isMobile = useIsMobile();
+
+  useEffect(() => {
+    let alive = true;
+    muatRoster()
+      .then((d) => alive && setRoster(d))
+      .catch((e) => alive && setError(errorMessage(e)));
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   const data = rubrik.data;
+  const skala = useMemo(() => kirSkala(data), [data]);
   const daftar = useMemo(() => kirDaftarIndikator(data), [data]);
   const hasil = useMemo(() => kirHitung(data, f.pendekatan, f.skor, f.skor_campuran, false), [data, f.pendekatan, f.skor, f.skor_campuran]);
   const adaSkor = Object.values(f.skor).some((v) => typeof v === 'number') || Object.keys(f.skor_campuran).length > 0;
   const versiAktif = jenis.rubrik_aktif;
+
+  // Siswa yang sudah tersimpan tetap muncul walau tidak lagi ada di daftar kelas aktif.
+  const siswaMap = useMemo(() => {
+    const m = new Map<string, Siswa>();
+    for (const s of roster || []) m.set(s.nisn, s);
+    for (const s of f.anggota) if (!m.has(s.nisn)) m.set(s.nisn, s);
+    return m;
+  }, [roster, f.anggota]);
+  const siswaOpsi = useMemo(
+    () =>
+      [...siswaMap.values()]
+        .sort((a, b) => urutKelas(a.kelas, b.kelas) || a.nama.localeCompare(b.nama, 'id'))
+        .map((s) => ({ value: s.nisn, label: s.nama, hint: s.kelas })),
+    [siswaMap]
+  );
 
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) => setF((p) => ({ ...p, [key]: value }));
   const setSkor = (no: number, v: number) => setF((p) => ({ ...p, skor: { ...p.skor, [no]: p.skor[no] === v ? undefined : v } }));
@@ -492,6 +509,9 @@ function KirForm({
       else row[varian] = v;
       return { ...p, skor_campuran: { ...p.skor_campuran, [no]: row } };
     });
+
+  const pilihSiswa = (nisns: string[]) =>
+    set('anggota', nisns.slice(0, MAKS_ANGGOTA).map((n) => siswaMap.get(n)).filter((s): s is Siswa => !!s));
 
   const gantiJenis = async (id: string) => {
     const j = jenisAktif.find((x) => x.id === id);
@@ -576,14 +596,21 @@ function KirForm({
     }
   };
 
+  const tombol = (
+    <>
+      <Button variant="secondary" onClick={() => save('Draf')} disabled={busy}>Simpan Draf</Button>
+      <Button variant="primary" icon="save" onClick={() => save('Selesai')} disabled={busy || !hasil.lengkap} isLoading={busy}>Simpan</Button>
+    </>
+  );
+
   return (
     <div className="kir-page kir-form">
-      <div className="kir-head">
-        <button type="button" className="kir-back" onClick={onCancel} aria-label="Kembali">
-          <i className="bi bi-arrow-left" />
-        </button>
-        <h1>{f.id ? 'Ubah Penilaian' : 'Tambah Penilaian'}</h1>
-      </div>
+      <DetailHeader
+        onBack={onCancel}
+        avatar={false}
+        name={f.id ? 'Ubah Penilaian' : 'Tambah Penilaian'}
+        meta={`${jenis.nama} | Rubrik versi ${rubrik.versi}`}
+      />
 
       {f.id && versiAktif && rubrik.id !== versiAktif.id && (
         <div className="kir-alert info">
@@ -599,116 +626,159 @@ function KirForm({
         </div>
       )}
 
-      <section className="kir-card kir-section">
-        <div className="kir-grid">
-          {jenisAktif.length > 1 && (
-            <label className="kir-field">
-              <span>Jenis penilaian</span>
-              <select value={jenis.id} onChange={(e) => gantiJenis(e.target.value)} disabled={!!f.id}>
-                {(f.id && !jenisAktif.some((j) => j.id === jenis.id) ? [jenis, ...jenisAktif] : jenisAktif).map((j) => (
-                  <option key={j.id} value={j.id}>{j.nama}</option>
-                ))}
-              </select>
-            </label>
-          )}
-          <label className="kir-field">
-            <span>Tanggal</span>
-            <input type="date" value={f.tanggal_penilaian} onChange={(e) => set('tanggal_penilaian', e.target.value)} />
-          </label>
-          <div className="kir-field kir-span2">
-            <span>Siswa</span>
-            <PilihSiswa value={f.anggota} onChange={(v) => set('anggota', v)} />
-          </div>
-          <label className="kir-field kir-span2">
-            <span>Judul</span>
-            <textarea rows={2} maxLength={500} value={f.judul} onChange={(e) => set('judul', e.target.value)} />
-          </label>
-          <label className="kir-field">
-            <span>Bidang penelitian</span>
-            <input maxLength={120} value={f.bidang} onChange={(e) => set('bidang', e.target.value)} />
-          </label>
-          <label className="kir-field">
-            <span>Pendekatan</span>
-            <select value={f.pendekatan} onChange={(e) => set('pendekatan', e.target.value as KirPendekatan)}>
-              {KIR_PENDEKATAN.map((p) => (
-                <option key={p} value={p}>{p}</option>
-              ))}
-            </select>
-          </label>
-        </div>
-      </section>
-
-      {data.aspek.map((aspek, ai) => {
-        const milik = daftar.filter((d) => d.aspekIndex === ai);
-        return (
-          <section key={`${aspek.kode}-${ai}`} className="kir-card kir-section">
-            <div className="kir-section-head">
-              <h2>{aspek.kode}. {aspek.nama}</h2>
-              <span className="kir-subtotal">{hasil.sementara[aspek.kode] ?? 0}/{milik.length * 4}</span>
+      <div className="kir-layout">
+        <aside className="kir-aside">
+          <section className="kir-card kir-section">
+            <h2 className="kir-h2">Data penilaian</h2>
+            <div className="kir-fields">
+              {jenisAktif.length > 1 && (
+                <ModalField label="Jenis penilaian">
+                  <select value={jenis.id} onChange={(e) => gantiJenis(e.target.value)} disabled={!!f.id}>
+                    {(f.id && !jenisAktif.some((j) => j.id === jenis.id) ? [jenis, ...jenisAktif] : jenisAktif).map((j) => (
+                      <option key={j.id} value={j.id}>{j.nama}</option>
+                    ))}
+                  </select>
+                </ModalField>
+              )}
+              <ModalField label="Siswa" required hint={`Maksimal ${MAKS_ANGGOTA} siswa`}>
+                <MultiSelectDropdown
+                  options={siswaOpsi}
+                  value={f.anggota.map((a) => a.nisn)}
+                  onChange={pilihSiswa}
+                  placeholder={roster ? 'Pilih siswa' : 'Memuat data siswa...'}
+                  searchable
+                  searchPlaceholder="Cari nama atau kelas"
+                  maxSelected={MAKS_ANGGOTA}
+                  showQuickActions={false}
+                  disabled={!roster}
+                />
+                {f.anggota.length > 0 && (
+                  <ul className="kir-terpilih">
+                    {f.anggota.map((a) => (
+                      <li key={a.nisn}>
+                        <span>{a.nama}</span>
+                        <span className="kir-muted">{a.kelas}</span>
+                        <button type="button" aria-label={`Hapus ${a.nama}`} onClick={() => pilihSiswa(f.anggota.filter((x) => x.nisn !== a.nisn).map((x) => x.nisn))}>
+                          <i className="bi bi-x-lg" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </ModalField>
+              <ModalField label="Penguji">
+                <input value={penguji} readOnly disabled />
+              </ModalField>
+              <ModalField label="Judul" required>
+                <textarea rows={3} maxLength={500} value={f.judul} onChange={(e) => set('judul', e.target.value)} />
+              </ModalField>
+              <ModalField label="Bidang penelitian">
+                <input maxLength={120} value={f.bidang} onChange={(e) => set('bidang', e.target.value)} />
+              </ModalField>
+              <div className="kir-fields-2">
+                <ModalField label="Pendekatan">
+                  <select value={f.pendekatan} onChange={(e) => set('pendekatan', e.target.value as KirPendekatan)}>
+                    {KIR_PENDEKATAN.map((p) => (
+                      <option key={p} value={p}>{p}</option>
+                    ))}
+                  </select>
+                </ModalField>
+                <ModalField label="Tanggal">
+                  <DatePicker value={f.tanggal_penilaian} onChange={(v: string) => set('tanggal_penilaian', v)} />
+                </ModalField>
+              </div>
             </div>
-            {milik.map((ind) => (
-              <IndikatorRow
-                key={ind.no}
-                no={ind.no}
-                ind={ind}
-                level={data.level}
-                pendekatan={f.pendekatan}
-                skor={f.skor[ind.no]}
-                efektif={hasil.skor[String(ind.no)]}
-                campuran={f.skor_campuran[ind.no] || {}}
-                onSkor={(v) => setSkor(ind.no, v)}
-                onCampuran={(varian, v) => setCampuran(ind.no, varian, v)}
-              />
-            ))}
           </section>
-        );
-      })}
 
-      <section className="kir-card kir-section">
-        <h2>Catatan</h2>
-        <div className="kir-grid">
-          <label className="kir-field kir-span2">
-            <span>Kekuatan</span>
-            <textarea rows={2} maxLength={4000} value={f.kekuatan} onChange={(e) => set('kekuatan', e.target.value)} />
-          </label>
-          <label className="kir-field kir-span2">
-            <span>Perlu diperbaiki</span>
-            <textarea rows={2} maxLength={4000} value={f.perbaikan} onChange={(e) => set('perbaikan', e.target.value)} />
-          </label>
-          <label className="kir-field kir-span2">
-            <span>Saran</span>
-            <textarea rows={2} maxLength={4000} value={f.saran} onChange={(e) => set('saran', e.target.value)} />
-          </label>
-        </div>
-      </section>
+          <section className="kir-card kir-section kir-rekap">
+            <h2 className="kir-h2">Rekap nilai</h2>
+            <table className="kir-rekap-table">
+              <tbody>
+                {data.aspek.map((a, ai) => (
+                  <tr key={`${a.kode}-${ai}`}>
+                    <td>{a.kode}. {a.nama}</td>
+                    <td className="kir-num">{hasil.sementara[a.kode] ?? 0}/{kirMaksAspek(data, ai)}</td>
+                  </tr>
+                ))}
+                <tr className="kir-rekap-total">
+                  <td>Total</td>
+                  <td className="kir-num">{Object.values(hasil.sementara).reduce((s, v) => s + v, 0)}/{hasil.skor_maks}</td>
+                </tr>
+              </tbody>
+            </table>
+            <div className="kir-rekap-nilai">
+              <span>Nilai akhir</span>
+              <strong>{hasil.lengkap ? nilaiText(hasil.nilai_akhir) : '-'}</strong>
+            </div>
+            <p className="kir-muted kir-small">
+              {hasil.lengkap ? `${hasil.kategori}${hasil.keputusan ? `, ${hasil.keputusan.toLowerCase()}` : ''}` : `${hasil.terisi} dari ${hasil.jumlah_indikator} indikator dinilai`}
+            </p>
+            {!isMobile && <div className="kir-rekap-actions">{tombol}</div>}
+          </section>
+        </aside>
 
-      <div className="kir-summary">
-        <div className="kir-summary-nilai">
-          {hasil.lengkap ? (
-            <>
-              Nilai <strong>{nilaiText(hasil.nilai_akhir)}</strong>
-              {hasil.kategori && <span>{hasil.kategori}</span>}
-            </>
-          ) : (
-            <span>{hasil.terisi} dari {hasil.jumlah_indikator} indikator dinilai</span>
-          )}
-        </div>
-        <div className="kir-summary-actions">
-          <Button variant="cancel" onClick={onCancel} disabled={busy}>Batal</Button>
-          <Button variant="secondary" onClick={() => save('Draf')} disabled={busy}>Simpan Draf</Button>
-          <Button variant="primary" onClick={() => save('Selesai')} disabled={busy || !hasil.lengkap} isLoading={busy}>Simpan</Button>
+        <div className="kir-main">
+          {data.aspek.map((aspek, ai) => {
+            const milik = daftar.filter((d) => d.aspekIndex === ai);
+            return (
+              <section key={`${aspek.kode}-${ai}`} className="kir-card kir-section">
+                <div className="kir-section-head">
+                  <h2 className="kir-h2">{aspek.kode}. {aspek.nama}</h2>
+                  <span className="kir-muted kir-num">{hasil.sementara[aspek.kode] ?? 0}/{kirMaksAspek(data, ai)}</span>
+                </div>
+                {milik.map((ind) => (
+                  <IndikatorRow
+                    key={ind.no}
+                    no={ind.no}
+                    ind={ind}
+                    skala={skala}
+                    pendekatan={f.pendekatan}
+                    skor={f.skor[ind.no]}
+                    efektif={hasil.skor[String(ind.no)]}
+                    campuran={f.skor_campuran[ind.no] || {}}
+                    onSkor={(v) => setSkor(ind.no, v)}
+                    onCampuran={(varian, v) => setCampuran(ind.no, varian, v)}
+                  />
+                ))}
+              </section>
+            );
+          })}
+
+          <section className="kir-card kir-section">
+            <h2 className="kir-h2">Catatan</h2>
+            <div className="kir-fields">
+              <ModalField label="Kekuatan">
+                <textarea rows={2} maxLength={4000} value={f.kekuatan} onChange={(e) => set('kekuatan', e.target.value)} />
+              </ModalField>
+              <ModalField label="Perlu diperbaiki">
+                <textarea rows={2} maxLength={4000} value={f.perbaikan} onChange={(e) => set('perbaikan', e.target.value)} />
+              </ModalField>
+              <ModalField label="Saran">
+                <textarea rows={2} maxLength={4000} value={f.saran} onChange={(e) => set('saran', e.target.value)} />
+              </ModalField>
+            </div>
+          </section>
         </div>
       </div>
+
+      {isMobile && (
+        <div className="kir-mobile-bar">
+          <span>
+            Nilai <strong>{hasil.lengkap ? nilaiText(hasil.nilai_akhir) : '-'}</strong>
+          </span>
+          <div>{tombol}</div>
+        </div>
+      )}
     </div>
   );
 }
 
-function SkorButtons({ value, onPick, label }: { value?: number; onPick: (v: number) => void; label: string }) {
+function SkorButtons({ value, onPick, label, skala }: { value?: number; onPick: (v: number) => void; label: string; skala: KirLevel[] }) {
   return (
     <div className="kir-skor" role="radiogroup" aria-label={label}>
-      {[4, 3, 2, 1].map((s) => (
-        <button key={s} type="button" role="radio" aria-checked={value === s} className={value === s ? 'on' : ''} onClick={() => onPick(s)}>
-          {s}
+      {skala.map((l) => (
+        <button key={l.skor} type="button" role="radio" aria-checked={value === l.skor} className={value === l.skor ? 'on' : ''} onClick={() => onPick(l.skor)} title={l.label}>
+          {l.skor}
         </button>
       ))}
     </div>
@@ -718,7 +788,7 @@ function SkorButtons({ value, onPick, label }: { value?: number; onPick: (v: num
 function IndikatorRow({
   no,
   ind,
-  level,
+  skala,
   pendekatan,
   skor,
   efektif,
@@ -728,7 +798,7 @@ function IndikatorRow({
 }: {
   no: number;
   ind: KirIndikator;
-  level: string[];
+  skala: KirLevel[];
   pendekatan: KirPendekatan;
   skor?: number;
   efektif?: number;
@@ -739,29 +809,30 @@ function IndikatorRow({
   const isCampuran = pendekatan === 'Campuran' && !!ind.varian;
   const varian = kirVarianUntuk(ind, pendekatan);
   const deskriptor = ind.deskriptor || (varian ? ind.varian?.[varian] : undefined);
+  const bobot = kirBobot(ind);
 
   return (
     <div className="kir-ind">
       <div className="kir-ind-head">
-        <h3>{no}. {ind.nama}</h3>
-        {isCampuran && <span className="kir-ind-score">{efektif ?? '-'}</span>}
+        <h3 className="kir-h3">{no}. {ind.nama}</h3>
+        {bobot > 1 && <span className="kir-muted kir-small">Bobot {bobot}</span>}
+        {isCampuran && <span className="kir-strong kir-num">{efektif ?? '-'}</span>}
       </div>
 
       {!isCampuran && deskriptor && (
         <div className="kir-levels" role="radiogroup" aria-label={`Skor indikator ${no}`}>
-          {[4, 3, 2, 1].map((s, idx) => (
+          {skala.map((l, idx) => (
             <button
-              key={s}
+              key={l.skor}
               type="button"
               role="radio"
-              aria-checked={skor === s}
-              className={`kir-level ${skor === s ? 'on' : ''}`}
-              onClick={() => onSkor(s)}
+              aria-checked={skor === l.skor}
+              className={`kir-level ${skor === l.skor ? 'on' : ''}`}
+              onClick={() => onSkor(l.skor)}
             >
-              <span className="kir-level-score">{s}</span>
-              <span className="kir-level-text">
-                <b>{level[idx]}</b> {deskriptor[idx]}
-              </span>
+              <span className="kir-level-score">{l.skor}</span>
+              <span className="kir-level-label">{l.label}</span>
+              <span className="kir-level-text">{deskriptor[idx]}</span>
             </button>
           ))}
         </div>
@@ -774,12 +845,12 @@ function IndikatorRow({
               <summary>
                 <span>{KIR_LABEL_VARIAN[v]}</span>
                 <span onClick={(e) => e.preventDefault()}>
-                  <SkorButtons value={campuran[v] ?? undefined} onPick={(s) => onCampuran(v, s)} label={`Skor ${KIR_LABEL_VARIAN[v]} indikator ${no}`} />
+                  <SkorButtons skala={skala} value={campuran[v] ?? undefined} onPick={(s) => onCampuran(v, s)} label={`Skor ${KIR_LABEL_VARIAN[v]} indikator ${no}`} />
                 </span>
               </summary>
               <ol className="kir-campuran-desc">
-                {[4, 3, 2, 1].map((s, idx) => (
-                  <li key={s}><b>{s}</b> {ind.varian![v]![idx]}</li>
+                {skala.map((l, idx) => (
+                  <li key={l.skor}><b>{l.skor}</b> {ind.varian![v]![idx]}</li>
                 ))}
               </ol>
             </details>

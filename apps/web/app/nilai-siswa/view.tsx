@@ -19,6 +19,7 @@ import type { User } from '@/lib/types';
 // Dark mode halaman ini. Style dasarnya ada di globals.css; override gelap
 // sengaja dipisah ke file sendiri agar tidak bentrok dengan pekerjaan lain
 // di globals.css, dan karena CSS halaman dimuat setelahnya sehingga menang.
+import KirCard from './KirCard';
 import './nilai-siswa.css';
 
 interface NilaiItem {
@@ -139,6 +140,8 @@ function NilaiSiswaPage() {
     const [data, setData] = useState<GroupedData | null>(null);
     /** Poin kuis rebutan; berdiri sendiri, tidak masuk rata-rata mapel. */
     const [apresiasi, setApresiasi] = useState<ApresiasiItem[]>([]);
+    /** NISN yang nilainya sedang ditampilkan — dipakai kartu KIR. */
+    const [nisnAktif, setNisnAktif] = useState('');
     const [selectedTahunAjaran, setSelectedTahunAjaran] = useState('');
     const [selectedSemester, setSelectedSemester] = useState('');
     const [selectedMapel, setSelectedMapel] = useState('');
@@ -411,6 +414,7 @@ function NilaiSiswaPage() {
             setError(null);
             setData(null);
             setApresiasi([]);
+            setNisnAktif(nisn);
             // Fetch all data without semester filter so all nilai (Tugas, UH, Kuis, etc.) are shown
             const res = await fetch(`/api/nilai/siswa?nisn=${encodeURIComponent(nisn)}`);
             const json: ApiResponse<GroupedData> = await res.json();
@@ -1166,6 +1170,9 @@ function NilaiSiswaPage() {
                         </div>
                     );
                 })()}
+
+                {/* Nilai KIR — kartu terpisah; diambil sendiri oleh komponennya. */}
+                {selectedSumber !== 'cbt' && <KirCard nisn={nisnAktif} tahunAjaran={selectedTahunAjaran} />}
 
                 {/* Legend */}
                 <div className="nilai-page__card nilai-page__legend">

@@ -17,6 +17,10 @@ export class KirController {
   @Get('rubrik/:id') rubrikVersi(@Param('id') id: string) { return this.service.rubrik(id); }
   @Post('rubrik') simpanRubrik(@Body() body: any, @Req() req: any) { return this.service.simpanRubrik(body, req.user); }
   @Patch('rubrik/:id/aktifkan') aktifkanRubrik(@Param('id') id: string, @Req() req: any) { return this.service.aktifkanRubrik(id, req.user); }
+  @Get('penguji') penguji(@Req() req: any) { return this.service.daftarPenguji(req.user); }
+  @Get('penguji/kandidat') kandidat(@Req() req: any) { return this.service.kandidatPenguji(req.user); }
+  @Post('penguji') tambahPenguji(@Body() body: any, @Req() req: any) { return this.service.tambahPenguji(body, req.user); }
+  @Delete('penguji/:id') hapusPenguji(@Param('id') id: string, @Req() req: any) { return this.service.hapusPenguji(id, req.user); }
   @Get('siswa') siswa() { return this.service.siswa(); }
   @Get('penilaian') list(@Query() query: any, @Req() req: any) { return this.service.list(query, req.user); }
   @Get('penilaian/:id') detail(@Param('id') id: string, @Req() req: any) { return this.service.detail(id, req.user); }

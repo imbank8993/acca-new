@@ -45,9 +45,10 @@ CREATE INDEX IF NOT EXISTS kir_penilaian_penilai ON public.kir_penilaian(penilai
 CREATE INDEX IF NOT EXISTS kir_penilaian_kelas ON public.kir_penilaian(tahun_ajaran, kelas);
 CREATE INDEX IF NOT EXISTS kir_penilaian_rubrik ON public.kir_penilaian(rubrik_id);
 
+-- Penguji dipilih per user (lihat 20261130_kir_penguji_per_user.sql), bukan per role.
 INSERT INTO public.role_pages(role, page_id, sort_order)
 SELECT r.name, 'kir', 0 FROM public.roles r
-WHERE UPPER(r.name) IN ('ADMIN','ADMINISTRATOR','GURU')
+WHERE UPPER(r.name) IN ('ADMIN','ADMINISTRATOR')
 ON CONFLICT (role, page_id) DO NOTHING;
 
 -- Sisipkan halaman ke grup Kesiswaan pada susunan menu yang tersimpan.

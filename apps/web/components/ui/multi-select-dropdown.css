@@ -231,3 +231,36 @@
 .dark .uimsel-item.is-selected .uimsel-item-label {
     color: #93c5fd;
 }
+
+/* Kotak cari (prop `searchable`) & keterangan opsi (`hint`). */
+.uimsel-search {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    padding: 6px;
+    background: var(--n-card, #fff);
+    border-bottom: 1px solid var(--n-border, #e2e8f0);
+}
+.uimsel-search input {
+    width: 100%;
+    box-sizing: border-box;
+    height: 34px;
+    padding: 0 10px;
+    border: 1px solid var(--n-border, #cbd5e1);
+    border-radius: 8px;
+    font: inherit;
+    color: inherit;
+    background: var(--n-card, #fff);
+}
+.uimsel-item-hint {
+    margin-left: auto;
+    padding-left: 8px;
+    font-size: 0.78em;
+    color: var(--n-muted, #64748b);
+    white-space: nowrap;
+}
+.uimsel-empty {
+    padding: 10px 12px;
+    font-size: 0.85em;
+    color: var(--n-muted, #64748b);
+}

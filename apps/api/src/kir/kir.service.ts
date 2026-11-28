@@ -189,6 +189,109 @@ export class KirService {
     return { ok: true, data: await this.rubrikById(id) };
   }
 
+  /* ================================ PENGUJI =============================== */
+
+  /**
+   * Penguji = user yang diberi akses halaman KIR per user (page_overrides.add
+   * berisi 'kir'). Mekanisme yang sama dipakai PTSP, jadi menu, guard halaman,
+   * dan pengaturan user lain langsung mengikutinya tanpa query tambahan.
+   */
+  private bacaOverrides(raw: any) {
+    let o: any = raw;
+    if (typeof o === 'string') {
+      try {
+        o = JSON.parse(o);
+      } catch {
+        o = {};
+      }
+    }
+    if (!o || typeof o !== 'object' || Array.isArray(o)) o = {};
+    const add: string[] = Array.isArray(o.add) ? o.add.filter((x: unknown) => typeof x === 'string') : [];
+    const remove: string[] = Array.isArray(o.remove) ? o.remove.filter((x: unknown) => typeof x === 'string') : [];
+    return { o, add, remove };
+  }
+
+  private bukanPegawai(role: string | null | undefined) {
+    const roles = String(role || '').toUpperCase().split(/[,|]/).map((r) => r.trim());
+    return roles.some((r) => ['SISWA', 'ORANG_TUA', 'ORANGTUA'].includes(r));
+  }
+
+  async daftarPenguji(user: any) {
+    this.ensureAdmin(user);
+    const users = await this.prisma.public_users.findMany({
+      where: { page_overrides: { path: ['add'], array_contains: ['kir'] } },
+      select: { id: true, auth_id: true, nama: true, nama_lengkap: true, nip: true, username: true },
+      take: 500,
+    });
+    const authIds = users.map((u) => u.auth_id).filter((v): v is string => !!v);
+    const jumlah = authIds.length
+      ? await this.prisma.kir_penilaian.groupBy({ by: ['penilai_id'], where: { penilai_id: { in: authIds } }, _count: { _all: true } })
+      : [];
+    const perAuth = new Map(jumlah.map((j) => [j.penilai_id, j._count._all]));
+    const data = users
+      .map((u) => ({
+        id: String(u.id),
+        nama: u.nama || u.nama_lengkap || u.username || '-',
+        keterangan: u.nip || u.username || '',
+        jumlah_penilaian: (u.auth_id && perAuth.get(u.auth_id)) || 0,
+      }))
+      .sort((a, b) => a.nama.localeCompare(b.nama, 'id'));
+    return { ok: true, data };
+  }
+
+  /** Akun pegawai (bukan siswa/orang tua) yang aktif, untuk dipilih sebagai penguji. */
+  async kandidatPenguji(user: any) {
+    this.ensureAdmin(user);
+    const users = await this.prisma.public_users.findMany({
+      where: { NOT: { aktif: false } },
+      select: { id: true, nama: true, nama_lengkap: true, nip: true, username: true, role: true },
+      orderBy: { nama: 'asc' },
+      take: 3000,
+    });
+    const data = users
+      .filter((u) => !this.bukanPegawai(u.role))
+      .map((u) => ({ id: String(u.id), nama: u.nama || u.nama_lengkap || u.username || '-', keterangan: u.nip || u.username || '' }));
+    return { ok: true, data };
+  }
+
+  private userId(v: unknown) {
+    const s = String(v ?? '').trim();
+    if (!/^\d{1,18}$/.test(s)) throw new BadRequestException('User tidak valid');
+    return BigInt(s);
+  }
+
+  async tambahPenguji(body: any, user: any) {
+    this.ensureAdmin(user);
+    const ids = Array.isArray(body?.user_ids) ? body.user_ids : [];
+    if (!ids.length || ids.length > 50) throw new BadRequestException('Pilih 1–50 user');
+    const userIds = [...new Set(ids.map((v: unknown) => this.userId(v)))] as bigint[];
+    await this.prisma.$transaction(async (tx) => {
+      for (const id of userIds) {
+        const u = await tx.public_users.findUnique({ where: { id }, select: { id: true, role: true, page_overrides: true } });
+        if (!u) throw new NotFoundException('User tidak ditemukan');
+        if (this.bukanPegawai(u.role)) throw new BadRequestException('Siswa dan orang tua tidak dapat menjadi penguji');
+        const { o, add, remove } = this.bacaOverrides(u.page_overrides);
+        await tx.public_users.update({
+          where: { id },
+          data: { page_overrides: { ...o, add: [...new Set([...add, 'kir'])], remove: remove.filter((p) => p !== 'kir') } },
+        });
+      }
+    });
+    return { ok: true };
+  }
+
+  async hapusPenguji(id: string, user: any) {
+    this.ensureAdmin(user);
+    const userId = this.userId(id);
+    await this.prisma.$transaction(async (tx) => {
+      const u = await tx.public_users.findUnique({ where: { id: userId }, select: { id: true, page_overrides: true } });
+      if (!u) throw new NotFoundException('User tidak ditemukan');
+      const { o, add, remove } = this.bacaOverrides(u.page_overrides);
+      await tx.public_users.update({ where: { id: userId }, data: { page_overrides: { ...o, add: add.filter((p) => p !== 'kir'), remove } } });
+    });
+    return { ok: true };
+  }
+
   /* ============================= DATA SISWA ============================== */
 
   /**

@@ -8,11 +8,23 @@ import type { RubrikData } from '@acca/shared';
 export const RUBRIK_BAWAAN: RubrikData = {
   "judul": "Form Penilaian Proposal Penelitian Siswa SMA — Performance Assessment Karya Ilmiah Remaja (KIR)",
   "petunjuk": "Berikan skor 1–4 pada setiap indikator sesuai deskriptor yang paling mendekati kinerja siswa. Pada indikator dengan deskriptor per pendekatan, gunakan deskriptor sesuai pendekatan penelitian; proposal campuran dinilai pada tiap deskriptor yang relevan dan diambil skor rata-rata yang dibulatkan.",
-  "level": [
-    "Sangat baik",
-    "Baik",
-    "Cukup",
-    "Kurang"
+  "skala": [
+    {
+      "skor": 4,
+      "label": "Sangat baik"
+    },
+    {
+      "skor": 3,
+      "label": "Baik"
+    },
+    {
+      "skor": 2,
+      "label": "Cukup"
+    },
+    {
+      "skor": 1,
+      "label": "Kurang"
+    }
   ],
   "aspek": [
     {

@@ -111,7 +111,13 @@ test('rubric validation rejects incomplete or inconsistent rubrics', () => {
     ubah((r) => { r.aspek[0].indikator[0].deskriptor = ['a', 'b', 'c']; }),
     ubah((r) => { r.aspek[0].indikator[0].deskriptor[2] = ''; }),
     ubah((r) => { r.aspek[1].kode = 'a'; }),
-    ubah((r) => { r.level = ['a', 'b', 'c']; }),
+    ubah((r) => { r.skala = [{ skor: 1, label: 'Satu' }]; }),
+    ubah((r) => { r.skala = [{ skor: 2, label: 'A' }, { skor: 3, label: 'B' }, { skor: 1, label: 'C' }, { skor: 0, label: 'D' }]; }),
+    ubah((r) => { r.skala[3].skor = 3; }),
+    ubah((r) => { r.skala[0].skor = 4.5; }),
+    ubah((r) => { r.skala[1].label = ''; }),
+    ubah((r) => { r.aspek[0].indikator[0].bobot = 0; }),
+    ubah((r) => { r.aspek[0].indikator[0].bobot = 11; }),
     ubah((r) => { r.kategori = [{ min: 50, label: 'X', keputusan: '' }]; }),
     ubah((r) => { r.kategori.push({ min: 86, label: 'Dobel', keputusan: '' }); }),
     ubah((r) => { r.aspek[0].indikator[8].varian = { rnd: ['a', 'b', 'c', 'd'] }; }), // tidak ada deskriptor kuantitatif/kualitatif
@@ -119,6 +125,44 @@ test('rubric validation rejects incomplete or inconsistent rubrics', () => {
     'bukan objek',
   ];
   for (const r of bad) assert.throws(() => kirValidasiRubrik(r), shared.KirRubrikError);
+});
+
+test('admin-defined scale and weights drive scores, max score and grade', () => {
+  const r = {
+    judul: 'Laporan',
+    petunjuk: '',
+    skala: [{ skor: 5, label: 'Istimewa' }, { skor: 3, label: 'Cukup' }, { skor: 0, label: 'Tidak ada' }],
+    aspek: [
+      { kode: 'a', nama: 'Isi', indikator: [{ nama: 'Analisis', bobot: 2, deskriptor: ['x', 'y', 'z'] }, { nama: 'Simpulan', deskriptor: ['x', 'y', 'z'] }] },
+      { kode: 'B', nama: 'Sikap', indikator: [{ nama: 'Etika', varian: { umum: ['x', 'y', 'z'], rnd: ['p', 'q', 'r'] } }] },
+    ],
+    kategori: [{ min: 0, label: 'Belum', keputusan: '' }, { min: 75, label: 'Lulus', keputusan: '' }],
+  };
+  const v = kirValidasiRubrik(r);
+  assert.equal(v.aspek[0].kode, 'A');
+  assert.equal(v.aspek[0].indikator[0].bobot, 2);
+  assert.equal('bobot' in v.aspek[0].indikator[1], false);
+  assert.equal(kirSkorMaks(v), 5 * 2 + 5 + 5); // 20
+  const h = kirHitung(v, 'Kuantitatif', { 1: 5, 2: 3, 3: 0 });
+  assert.deepEqual(clone(h.subtotal), { A: 13, B: 0 });
+  assert.equal(h.total, 13);
+  assert.equal(h.nilai_akhir, 65);
+  assert.equal(h.kategori, 'Belum');
+  assert.equal(kirHitung(v, 'R&D', { 1: 5, 2: 5, 3: 5 }).kategori, 'Lulus');
+  assert.throws(() => kirHitung(v, 'Kuantitatif', { 1: 4 }), /5, 3, 0/); // 4 bukan tingkat skala
+  // Campuran: rata-rata (5+0)/2 = 2,5 → tingkat terdekat 3.
+  assert.equal(kirHitung(v, 'Campuran', { 1: 5, 2: 5 }, { 3: { umum: 5, rnd: 0 } }).skor['3'], 3);
+  assert.throws(() => kirValidasiRubrik({ ...r, aspek: [{ kode: 'A', nama: 'Isi', indikator: [{ nama: 'X', deskriptor: ['a', 'b', 'c', 'd'] }] }] }), /3 deskriptor/);
+});
+
+test('rubrics saved before configurable scales still read as a 4–1 scale', () => {
+  const lama = clone(RUBRIK_BAWAAN);
+  lama.level = lama.skala.map((l) => l.label);
+  delete lama.skala;
+  assert.deepEqual(clone(shared.kirSkala(lama)), clone(RUBRIK_BAWAAN.skala));
+  assert.equal(kirSkorMaks(lama), 80);
+  assert.equal(kirHitung(lama, 'Kuantitatif', full(3)).nilai_akhir, 75);
+  assert.deepEqual(clone(kirValidasiRubrik(lama)), clone(RUBRIK_BAWAAN));
 });
 
 /* ---------------------------------- service --------------------------------- */
@@ -200,6 +244,28 @@ function fakePrisma() {
       updateMany: async ({ where, data }) => { const r = rows.find((x) => x.id === where.id && x.penilai_id === where.penilai_id); if (r) Object.assign(r, data); return { count: r ? 1 : 0 }; },
       deleteMany: async ({ where }) => { const i = rows.findIndex((x) => x.id === where.id); if (i >= 0) rows.splice(i, 1); return { count: i >= 0 ? 1 : 0 }; },
     },
+  };
+  const users = [
+    { id: 1n, auth_id: 'g-a', nama: 'Guru A', nip: '111', username: 'guru.a', role: 'GURU', aktif: true, page_overrides: { add: ['inventaris'], remove: ['kir'], pinned: true } },
+    { id: 2n, auth_id: 'g-b', nama: 'Guru B', nip: '222', username: 'guru.b', role: 'GURU,WALI_KELAS', aktif: true, page_overrides: '{}' },
+    { id: 3n, auth_id: 's-c', nama: 'Siswa C', nip: '333', username: '333', role: 'SISWA', aktif: true, page_overrides: null },
+    { id: 4n, auth_id: 'g-d', nama: 'Guru D', nip: '444', username: 'guru.d', role: 'GURU', aktif: false, page_overrides: {} },
+  ];
+  p.users = users;
+  p.public_users = {
+    findMany: async ({ where }) =>
+      users.filter((u) => {
+        if (where?.page_overrides) return Array.isArray(u.page_overrides?.add) && u.page_overrides.add.includes('kir');
+        if (where?.NOT?.aktif === false) return u.aktif !== false;
+        return true;
+      }),
+    findUnique: async ({ where }) => users.find((u) => u.id === where.id) || null,
+    update: async ({ where, data }) => Object.assign(users.find((u) => u.id === where.id), data),
+  };
+  p.kir_penilaian.groupBy = async ({ where }) => {
+    const m = new Map();
+    for (const r of rows) if (where.penilai_id.in.includes(r.penilai_id)) m.set(r.penilai_id, (m.get(r.penilai_id) || 0) + 1);
+    return [...m].map(([penilai_id, n]) => ({ penilai_id, _count: { _all: n } }));
   };
   p.$transaction = (fn) => fn(p);
   return p;
@@ -343,6 +409,32 @@ test('service validates completeness, members and identity fields', async () => 
   await assert.rejects(service.create(body(), { roles: ['GURU'] }), Forbidden);
 });
 
+test('admins pick examiners per user; examiners get the KIR page through page_overrides', async () => {
+  const { prisma, service, body } = await siap();
+  await assert.rejects(service.daftarPenguji(guru('g-a')), Forbidden);
+  await assert.rejects(service.tambahPenguji({ user_ids: ['1'] }, guru('g-a')), Forbidden);
+
+  const kandidat = clone((await service.kandidatPenguji(admin)).data);
+  assert.deepEqual(kandidat.map((k) => k.nama), ['Guru A', 'Guru B']); // siswa & akun nonaktif tidak ikut
+
+  await assert.rejects(service.tambahPenguji({ user_ids: ['3'] }, admin), /Siswa/);
+  await assert.rejects(service.tambahPenguji({ user_ids: ['abc'] }, admin), BadRequest);
+  await assert.rejects(service.tambahPenguji({ user_ids: [] }, admin), BadRequest);
+  await service.tambahPenguji({ user_ids: ['1', '2', '1'] }, admin);
+  // Override lain dipertahankan; 'kir' dipindah dari remove ke add.
+  assert.deepEqual(clone(prisma.users[0].page_overrides), { add: ['inventaris', 'kir'], remove: [], pinned: true });
+  assert.deepEqual(clone(prisma.users[1].page_overrides), { add: ['kir'], remove: [] });
+
+  await service.create(body(), { authId: 'g-a', nama: 'Guru A', roles: ['GURU'] });
+  const daftar = clone((await service.daftarPenguji(admin)).data);
+  assert.deepEqual(daftar.map((d) => [d.id, d.nama, d.keterangan, d.jumlah_penilaian]), [['1', 'Guru A', '111', 1], ['2', 'Guru B', '222', 0]]);
+
+  await service.hapusPenguji('1', admin);
+  assert.deepEqual(clone(prisma.users[0].page_overrides), { add: ['inventaris'], remove: [], pinned: true });
+  assert.equal((await service.daftarPenguji(admin)).data.length, 1);
+  await assert.rejects(service.hapusPenguji('99', admin), NotFound);
+});
+
 /* --------------------------------- migrasi ---------------------------------- */
 
 async function dbDasar() {
@@ -352,18 +444,20 @@ async function dbDasar() {
     INSERT INTO public.roles VALUES ('ADMIN'),('GURU'),('SISWA');
     CREATE TABLE public.role_pages(role text, page_id text, sort_order int, UNIQUE(role, page_id));
     CREATE TABLE public.menu_layout(id int primary key, layout jsonb, updated_at timestamptz);
-    INSERT INTO public.menu_layout VALUES (1, '{"groups":[{"key":"kesiswaan","pages":["prestasi"]}]}', now());`);
+    INSERT INTO public.menu_layout VALUES (1, '{"groups":[{"key":"kesiswaan","pages":["prestasi"]}]}', now());
+    CREATE TABLE public.users(id bigint primary key, auth_id uuid, role text, page_overrides json DEFAULT '{}');`);
   return db;
 }
 const SQL_1 = fs.readFileSync('apps/api/prisma/sql/20261128_kir_penilaian.sql', 'utf8');
 const SQL_2 = fs.readFileSync('apps/api/prisma/sql/20261129_kir_jenis.sql', 'utf8');
+const SQL_3 = fs.readFileSync('apps/api/prisma/sql/20261130_kir_penguji_per_user.sql', 'utf8');
 
 test('fresh install: both migrations are idempotent, grant the page and add the menu', async () => {
   const db = await dbDasar();
   try {
-    for (const sql of [SQL_1, SQL_2, SQL_1, SQL_2]) await db.exec(sql);
+    for (const sql of [SQL_1, SQL_2, SQL_3, SQL_1, SQL_2, SQL_3]) await db.exec(sql);
     const roles = (await db.query("SELECT role FROM public.role_pages WHERE page_id='kir' ORDER BY role")).rows.map((r) => r.role);
-    assert.deepEqual(roles, ['ADMIN', 'GURU']);
+    assert.deepEqual(roles, ['ADMIN']);
     const layout = (await db.query('SELECT layout FROM public.menu_layout WHERE id=1')).rows[0].layout;
     assert.deepEqual(layout.groups[0].pages, ['prestasi', 'kir']);
     assert.equal((await db.query('SELECT count(*)::int AS n FROM public.kir_jenis')).rows[0].n, 0);
@@ -407,6 +501,40 @@ test('upgrade: rubrics created before assessment types move to "Proposal KIR" wi
     const up = deploy.indexOf('docker compose up -d --no-build --remove-orphans');
     assert(deploy.indexOf('20261128_kir_penilaian.sql') > 0 && deploy.indexOf('20261128_kir_penilaian.sql') < deploy.indexOf('20261129_kir_jenis.sql'));
     assert(deploy.indexOf('20261129_kir_jenis.sql') < up);
+  } finally {
+    await db.close();
+  }
+});
+
+test('per-user migration runs once: existing assessors keep access, GURU loses the role grant', async () => {
+  const db = await dbDasar();
+  try {
+    await db.exec(SQL_1);
+    await db.exec(SQL_2);
+    // Keadaan produksi sebelum perubahan ini: GURU punya akses lewat role.
+    await db.exec("INSERT INTO public.role_pages VALUES ('GURU','kir',0)");
+    const A = '00000000-0000-4000-8000-00000000000a';
+    const B = '00000000-0000-4000-8000-00000000000b';
+    await db.query(`INSERT INTO public.users VALUES (1, $1, 'GURU', '{"add":["inventaris"],"remove":["kir"],"pinned":["x"]}'), (2, $2, 'GURU', NULL), (3, NULL, 'GURU', '"rusak"')`, [A, B]);
+    const j = (await db.query("INSERT INTO public.kir_jenis(nama) VALUES ('Proposal KIR') RETURNING id")).rows[0].id;
+    const r = (await db.query("INSERT INTO public.kir_rubrik(jenis_id, versi, data, aktif, dibuat_oleh) VALUES ($1,1,'{}',true,'x') RETURNING id", [j])).rows[0].id;
+    await db.query("INSERT INTO public.kir_penilaian(rubrik_id, kelas, judul, pendekatan, skor_maks, penilai_id, penilai_nama) VALUES ($1,'XI A','J','R&D',80,$2,'Guru A')", [r, A]);
+
+    await db.exec(SQL_3);
+    const ov = (await db.query('SELECT id, page_overrides::jsonb AS o FROM public.users ORDER BY id')).rows;
+    assert.deepEqual(ov[0].o, { add: ['inventaris', 'kir'], remove: [], pinned: ['x'] });
+    assert.equal(ov[1].o, null);
+    assert.equal(ov[2].o, 'rusak');
+    assert.equal((await db.query("SELECT count(*)::int AS n FROM public.role_pages WHERE page_id='kir' AND role='GURU'")).rows[0].n, 0);
+
+    // Admin sengaja memberi lagi lewat role: deploy berikutnya tidak menimpanya.
+    await db.exec("INSERT INTO public.role_pages VALUES ('GURU','kir',0)");
+    for (const sql of [SQL_1, SQL_2, SQL_3]) await db.exec(sql);
+    assert.equal((await db.query("SELECT count(*)::int AS n FROM public.role_pages WHERE page_id='kir' AND role='GURU'")).rows[0].n, 1);
+
+    const deploy = fs.readFileSync('.github/workflows/deploy.yml', 'utf8');
+    assert(deploy.indexOf('20261129_kir_jenis.sql') < deploy.indexOf('20261130_kir_penguji_per_user.sql'));
+    assert(deploy.indexOf('20261130_kir_penguji_per_user.sql') < deploy.indexOf('docker compose up -d --no-build --remove-orphans'));
   } finally {
     await db.close();
   }

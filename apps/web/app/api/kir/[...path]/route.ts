@@ -8,8 +8,8 @@ type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE';
 async function forward(request: NextRequest, context: Context, method: Method) {
   const { path } = await context.params;
   const valid =
-    (path.length === 1 && ['jenis', 'siswa', 'penilaian', 'rubrik'].includes(path[0])) ||
-    (path.length === 2 && ['jenis', 'penilaian', 'rubrik'].includes(path[0])) ||
+    (path.length === 1 && ['jenis', 'siswa', 'penilaian', 'rubrik', 'penguji'].includes(path[0])) ||
+    (path.length === 2 && ['jenis', 'penilaian', 'rubrik', 'penguji'].includes(path[0])) ||
     (path.length === 3 && path[0] === 'rubrik' && path[2] === 'aktifkan');
   if (!valid) return NextResponse.json({ ok: false, error: 'Rute tidak valid' }, { status: 404 });
   const withBody = method === 'POST' || (method === 'PATCH' && ['penilaian', 'jenis'].includes(path[0]));

@@ -1178,6 +1178,27 @@ export class NilaiService {
     return { ok: true, data: serializeBigInt(filtered) };
   }
 
+  /**
+   * Penilaian KIR yang sudah selesai untuk satu siswa. Aksesnya sama dengan
+   * nilai mapel (siswa sendiri, orang tua, guru asuh/pengajar/wali kelas,
+   * admin). Draf tidak ditampilkan. Rubrik versi yang dipakai ikut dikirim
+   * agar rincian skor dan cetak form tetap sesuai saat dinilai.
+   */
+  async getSiswaKir(apiUser: any, nisn: string) {
+    if (!nisn) throw new BadRequestException('Parameter nisn wajib diisi');
+    const cleanNisn = String(nisn).trim();
+    if (!(await this.checkSiswaAccess(apiUser, cleanNisn))) {
+      throw new ForbiddenException('Akses ditolak: Anda tidak dapat melihat nilai siswa lain.');
+    }
+    const rows = await this.prisma.kir_penilaian.findMany({
+      where: { status: 'Selesai', anggota: { array_contains: [{ nisn: cleanNisn }] } },
+      include: { rubrik: { select: { id: true, versi: true, jenis_id: true, data: true, aktif: true, catatan: true, dibuat_oleh: true, created_at: true, jenis: { select: { nama: true } } } } },
+      orderBy: { tanggal_penilaian: 'desc' },
+      take: 100,
+    });
+    return { ok: true, data: serializeBigInt(rows) };
+  }
+
   async getSiswaPhotos() {
     const users = await this.prisma.public_users.findMany({
       where: {

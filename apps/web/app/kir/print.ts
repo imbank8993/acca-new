@@ -1,4 +1,4 @@
-import { KIR_LABEL_VARIAN, KIR_PENDEKATAN, kirDaftarIndikator, kirVarianCampuran, kirVarianUntuk, type KirVarian, type RubrikVersi } from './rubrik';
+import { KIR_LABEL_VARIAN, KIR_PENDEKATAN, kirBobot, kirDaftarIndikator, kirMaksAspek, kirSkala, kirVarianCampuran, kirVarianUntuk, type KirVarian, type RubrikVersi } from './rubrik';
 import type { Penilaian } from './view';
 
 const esc = (v: unknown) =>
@@ -9,6 +9,7 @@ const multiline = (v: string | null) => (v ? esc(v).replace(/\n/g, '<br>') : '&n
 export function cetakPenilaian(r: Penilaian, rubrik: RubrikVersi) {
   const data = rubrik.data;
   const daftar = kirDaftarIndikator(data);
+  const skala = kirSkala(data);
   const tanggal = new Intl.DateTimeFormat('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(r.tanggal_penilaian));
   const campuran = r.skor_campuran || {};
   const nilai = r.nilai_akhir == null ? '' : Number(r.nilai_akhir).toLocaleString('id-ID', { maximumFractionDigits: 2 });
@@ -25,7 +26,7 @@ export function cetakPenilaian(r: Penilaian, rubrik: RubrikVersi) {
             cells = ind.deskriptor.map((d) => `<td>${esc(d)}</td>`).join('');
           } else {
             const keys = (r.pendekatan === 'Campuran' ? kirVarianCampuran(ind) : [kirVarianUntuk(ind, r.pendekatan)].filter(Boolean)) as KirVarian[];
-            cells = [0, 1, 2, 3]
+            cells = skala.map((_l, i) => i)
               .map((idx) => `<td>${keys.map((k) => `${keys.length > 1 ? `<b>${esc(KIR_LABEL_VARIAN[k])}:</b> ` : ''}${esc(ind.varian![k]![idx])}`).join('<br>')}</td>`)
               .join('');
           }
@@ -37,18 +38,18 @@ export function cetakPenilaian(r: Penilaian, rubrik: RubrikVersi) {
               .join(', ');
             skor += `<div class="mini">(${detail})</div>`;
           }
-          return `<tr><td class="c">${ind.no}</td><td>${esc(ind.nama)}</td>${cells}<td class="c skor">${skor}</td></tr>`;
+          return `<tr><td class="c">${ind.no}</td><td>${esc(ind.nama)}${kirBobot(ind) > 1 ? ` <i>(bobot ${kirBobot(ind)})</i>` : ""}</td>${cells}<td class="c skor">${skor}</td></tr>`;
         })
         .join('');
       return `<h3>${esc(a.kode)}. ${esc(a.nama)}</h3>
-      <table class="rubrik"><thead><tr><th>No</th><th>Indikator</th>${[4, 3, 2, 1].map((s, i) => `<th>${s} (${esc(data.level[i])})</th>`).join('')}<th>Skor</th></tr></thead>
+      <table class="rubrik"><thead><tr><th>No</th><th>Indikator</th>${skala.map((l) => `<th>${l.skor} (${esc(l.label)})</th>`).join('')}<th>Skor</th></tr></thead>
       <tbody>${rows}</tbody></table>
-      <p class="sub">Subtotal ${esc(a.kode)} (maks. ${milik.length * 4}): <b>${r.subtotal?.[a.kode] ?? '____'}</b></p>`;
+      <p class="sub">Subtotal ${esc(a.kode)} (maks. ${kirMaksAspek(data, ai)}): <b>${r.subtotal?.[a.kode] ?? '____'}</b></p>`;
     })
     .join('');
 
   const rekap = data.aspek
-    .map((a, ai) => `<tr><td>${esc(a.kode)}. ${esc(a.nama)}</td><td class="c">${r.subtotal?.[a.kode] ?? ''}</td><td class="c">${daftar.filter((d) => d.aspekIndex === ai).length * 4}</td></tr>`)
+    .map((a, ai) => `<tr><td>${esc(a.kode)}. ${esc(a.nama)}</td><td class="c">${r.subtotal?.[a.kode] ?? ''}</td><td class="c">${kirMaksAspek(data, ai)}</td></tr>`)
     .join('');
   const kategoriRows = data.kategori
     .map((k, i) => {
@@ -91,7 +92,7 @@ ${subJudul.length ? `<p class="lead">${esc(subJudul.join(' — '))}</p>` : ''}
   <tr><td>Judul proposal</td><td>${esc(r.judul)}</td></tr>
   <tr><td>Bidang penelitian</td><td>${esc(r.bidang)}</td></tr>
   <tr><td>Pendekatan penelitian</td><td>${KIR_PENDEKATAN.map((p) => `<span class="box">${p === r.pendekatan ? '☑' : '☐'} ${esc(p)}</span>`).join('')}</td></tr>
-  <tr><td>Nama penilai</td><td>${esc(r.penilai_nama)}</td></tr>
+  <tr><td>Nama penguji</td><td>${esc(r.penilai_nama)}</td></tr>
   <tr><td>Hari / tanggal penilaian</td><td>${esc(tanggal)}</td></tr>
 </table>
 ${data.petunjuk ? `<h3>Petunjuk Penilaian</h3><p>${esc(data.petunjuk)}</p>` : ''}
@@ -111,7 +112,7 @@ ${aspekHtml}
   <tr><td>Saran tindak lanjut</td><td>${multiline(r.saran)}</td></tr>
 </table>
 <h3>Pengesahan</h3>
-<table class="sign"><tr><th>Penilai</th></tr><tr><td class="space"></td></tr><tr><td>${esc(r.penilai_nama)}</td></tr></table>
+<table class="sign"><tr><th>Penguji</th></tr><tr><td class="space"></td></tr><tr><td>${esc(r.penilai_nama)}</td></tr></table>
 </body></html>`;
 
   const w = window.open('', '_blank');

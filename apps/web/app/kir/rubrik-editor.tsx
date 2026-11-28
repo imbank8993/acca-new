@@ -4,12 +4,14 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Swal from 'sweetalert2';
 import { Button } from '@/components/ui/Button';
 import { Spinner } from '@/components/ui/Spinner';
-import { Modal, ModalBody } from '@/components/ui/Modal';
+import { Modal, ModalBody, ModalField } from '@/components/ui/Modal';
 import {
   KIR_LABEL_VARIAN,
   KIR_VARIAN,
+  kirSkala,
   kirValidasiRubrik,
   type KirAspek,
+  type KirLevel,
   type KirDeskriptor,
   type KirIndikator,
   type KirVarian,
@@ -21,7 +23,27 @@ import { errorMessage, kirApi } from './api';
 import type { Jenis } from './view';
 
 const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v));
-const kosong = (): KirDeskriptor => ['', '', '', ''];
+const kosong = (n: number): KirDeskriptor => Array.from({ length: n }, () => '');
+
+/** Rubrik lama (label 4–1 tanpa `skala`) diubah ke bentuk skala agar bisa diedit. */
+const normal = (d: RubrikData): RubrikData => {
+  const out = clone(d);
+  delete out.level;
+  return { ...out, skala: clone(kirSkala(d)) };
+};
+
+/** Sisipkan / buang satu kolom deskriptor di semua indikator saat tingkat skala berubah. */
+const ubahKolom = (d: RubrikData, fn: (desk: KirDeskriptor) => KirDeskriptor): RubrikData => ({
+  ...d,
+  aspek: d.aspek.map((a) => ({
+    ...a,
+    indikator: a.indikator.map((ind) =>
+      ind.varian
+        ? { ...ind, varian: Object.fromEntries(Object.entries(ind.varian).map(([k, v]) => [k, fn(v || [])])) }
+        : { ...ind, deskriptor: fn(ind.deskriptor || []) }
+    ),
+  })),
+});
 const geser = <T,>(arr: T[], i: number, d: -1 | 1) => {
   const j = i + d;
   if (j < 0 || j >= arr.length) return arr;
@@ -58,7 +80,7 @@ export default function RubrikEditor({ jenis, onChanged }: { jenis: Jenis[]; onC
       .then((r: RubrikVersi) => {
         if (!alive) return;
         setRubrik(r);
-        setDraft(clone(r.data));
+        setDraft(normal(r.data));
       })
       .catch((e) => alive && setError(errorMessage(e)));
     return () => {
@@ -66,7 +88,8 @@ export default function RubrikEditor({ jenis, onChanged }: { jenis: Jenis[]; onC
     };
   }, [aktifId]);
 
-  const berubah = useMemo(() => !!rubrik && !!draft && JSON.stringify(draft) !== JSON.stringify(rubrik.data), [draft, rubrik]);
+  const berubah = useMemo(() => !!rubrik && !!draft && JSON.stringify(draft) !== JSON.stringify(normal(rubrik.data)), [draft, rubrik]);
+  const nLevel = draft?.skala?.length ?? 4;
 
   const jalankan = useCallback(
     async (fn: () => Promise<string>) => {
@@ -200,16 +223,27 @@ export default function RubrikEditor({ jenis, onChanged }: { jenis: Jenis[]; onC
   const setPerPendekatan = (ai: number, ii: number, on: boolean) =>
     ubahInd(ai, ii, (x) =>
       on
-        ? { nama: x.nama, varian: { umum: x.deskriptor || kosong(), rnd: kosong() } }
-        : { nama: x.nama, deskriptor: x.varian?.umum || x.varian?.kuantitatif || Object.values(x.varian || {})[0] || kosong() }
+        ? { nama: x.nama, varian: { umum: x.deskriptor || kosong(nLevel), rnd: kosong(nLevel) } }
+        : { nama: x.nama, deskriptor: x.varian?.umum || x.varian?.kuantitatif || Object.values(x.varian || {})[0] || kosong(nLevel) }
     );
   const toggleVarian = (ai: number, ii: number, v: KirVarian) =>
     ubahInd(ai, ii, (x) => {
       const varian = { ...(x.varian || {}) };
       if (varian[v]) delete varian[v];
-      else varian[v] = kosong();
+      else varian[v] = kosong(nLevel);
       return { ...x, varian };
     });
+
+  const ubahLevel = (i: number, patch: Partial<KirLevel>) =>
+    ubah((d) => ({ ...d, skala: (d.skala || []).map((l, j) => (j === i ? { ...l, ...patch } : l)) }));
+  const tambahLevel = () =>
+    ubah((d) => {
+      const skala = d.skala || [];
+      const akhir = skala[skala.length - 1]?.skor ?? 1;
+      return ubahKolom({ ...d, skala: [...skala, { skor: Math.max(0, akhir - 1), label: '' }] }, (desk) => [...desk, '']);
+    });
+  const hapusLevel = (i: number) =>
+    ubah((d) => ubahKolom({ ...d, skala: (d.skala || []).filter((_, j) => j !== i) }, (desk) => desk.filter((_, j) => j !== i)));
 
   const hapusAspek = async (ai: number) => {
     const res = await Swal.fire({ title: 'Hapus aspek ini?', icon: 'warning', showCancelButton: true, confirmButtonText: 'Hapus', cancelButtonText: 'Batal', confirmButtonColor: '#ef4444' });
@@ -248,30 +282,27 @@ export default function RubrikEditor({ jenis, onChanged }: { jenis: Jenis[]; onC
       ) : (
         <>
           <section className="kir-card kir-section">
-            <div className="kir-grid">
-              <label className="kir-field kir-span2">
-                <span>Judul form</span>
+            <div className="kir-fields">
+              <ModalField label="Judul form">
                 <input maxLength={300} value={draft.judul} onChange={(e) => ubah((d) => ({ ...d, judul: e.target.value }))} />
-              </label>
-              <label className="kir-field kir-span2">
-                <span>Petunjuk</span>
+              </ModalField>
+              <ModalField label="Petunjuk">
                 <textarea rows={2} maxLength={3000} value={draft.petunjuk} onChange={(e) => ubah((d) => ({ ...d, petunjuk: e.target.value }))} />
-              </label>
-              <div className="kir-field kir-span2">
-                <span>Label skor</span>
-                <div className="kir-level-labels">
-                  {[4, 3, 2, 1].map((s, i) => (
-                    <label key={s}>
-                      <b>{s}</b>
-                      <input
-                        maxLength={40}
-                        value={draft.level[i]}
-                        onChange={(e) => ubah((d) => { const level = [...d.level] as RubrikData['level']; level[i] = e.target.value; return { ...d, level }; })}
-                      />
-                    </label>
+              </ModalField>
+              <ModalField label="Skala skor" hint="Urutkan dari skor tertinggi. Menambah atau menghapus tingkat ikut mengubah kolom deskriptor di semua item.">
+                <div className="kir-skala">
+                  {(draft.skala || []).map((l, i) => (
+                    <div key={i} className="kir-skala-row">
+                      <input type="number" min={0} max={100} value={l.skor} aria-label="Skor" onChange={(e) => ubahLevel(i, { skor: Number(e.target.value) })} />
+                      <input maxLength={40} value={l.label} placeholder="Label, mis. Sangat baik" aria-label="Label skor" onChange={(e) => ubahLevel(i, { label: e.target.value })} />
+                      <IconBtn icon="trash" title="Hapus tingkat" danger onClick={() => hapusLevel(i)} disabled={nLevel <= 2} />
+                    </div>
                   ))}
                 </div>
-              </div>
+                {nLevel < 10 && (
+                  <button type="button" className="kir-link-btn" onClick={tambahLevel}>+ Tambah tingkat skor</button>
+                )}
+              </ModalField>
             </div>
           </section>
 
@@ -291,7 +322,22 @@ export default function RubrikEditor({ jenis, onChanged }: { jenis: Jenis[]; onC
                   <div key={ii} className="kir-ed-ind">
                     <div className="kir-ed-row">
                       <span className="kir-ed-no">{awal + ii + 1}</span>
-                      <input className="kir-ed-grow" maxLength={300} value={ind.nama} placeholder="Nama indikator" onChange={(e) => ubahInd(ai, ii, (x) => ({ ...x, nama: e.target.value }))} />
+                      <input className="kir-ed-grow" maxLength={300} value={ind.nama} placeholder="Nama item penilaian" onChange={(e) => ubahInd(ai, ii, (x) => ({ ...x, nama: e.target.value }))} />
+                      <label className="kir-ed-bobot" title="Bobot: skor item dikalikan angka ini">
+                        <span>Bobot</span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={10}
+                          value={ind.bobot ?? 1}
+                          onChange={(e) => ubahInd(ai, ii, (x) => {
+                            const b = Number(e.target.value);
+                            const rest = { ...x };
+                            delete rest.bobot;
+                            return b > 1 ? { ...rest, bobot: b } : rest;
+                          })}
+                        />
+                      </label>
                       <IconBtn icon="arrow-up" title="Naikkan" onClick={() => ubahAspek(ai, (a) => ({ ...a, indikator: geser(a.indikator, ii, -1) }))} disabled={ii === 0} />
                       <IconBtn icon="arrow-down" title="Turunkan" onClick={() => ubahAspek(ai, (a) => ({ ...a, indikator: geser(a.indikator, ii, 1) }))} disabled={ii === aspek.indikator.length - 1} />
                       <IconBtn icon="trash" title="Hapus indikator" danger onClick={() => ubahAspek(ai, (a) => ({ ...a, indikator: a.indikator.filter((_, i) => i !== ii) }))} disabled={aspek.indikator.length <= 1} />
@@ -312,21 +358,21 @@ export default function RubrikEditor({ jenis, onChanged }: { jenis: Jenis[]; onC
                     </div>
 
                     {(ind.varian ? KIR_VARIAN.filter((v) => ind.varian?.[v]) : [null]).map((v) => {
-                      const desk = v ? ind.varian![v]! : ind.deskriptor || kosong();
+                      const desk = v ? ind.varian![v]! : ind.deskriptor || kosong(nLevel);
                       return (
                         <div key={v || 'tunggal'} className="kir-ed-desk">
                           {v && <div className="kir-ed-desk-label">{KIR_LABEL_VARIAN[v]}</div>}
-                          {[4, 3, 2, 1].map((s, idx) => (
-                            <div key={s} className="kir-ed-desk-row">
-                              <span>{s}</span>
+                          {(draft.skala || []).map((l, idx) => (
+                            <div key={idx} className="kir-ed-desk-row">
+                              <span>{l.skor}</span>
                               <textarea
                                 rows={1}
                                 maxLength={1000}
-                                value={desk[idx]}
-                                placeholder={draft.level[idx]}
+                                value={desk[idx] ?? ''}
+                                placeholder={l.label}
                                 onChange={(e) =>
                                   ubahInd(ai, ii, (x) => {
-                                    const baru = [...(v ? x.varian![v]! : x.deskriptor || kosong())] as KirDeskriptor;
+                                    const baru = [...(v ? x.varian![v]! : x.deskriptor || kosong(nLevel))] as KirDeskriptor;
                                     baru[idx] = e.target.value;
                                     return v ? { ...x, varian: { ...x.varian, [v]: baru } } : { ...x, deskriptor: baru };
                                   })
@@ -339,8 +385,8 @@ export default function RubrikEditor({ jenis, onChanged }: { jenis: Jenis[]; onC
                     })}
                   </div>
                 ))}
-                <button type="button" className="kir-link-btn" onClick={() => ubahAspek(ai, (a) => ({ ...a, indikator: [...a.indikator, { nama: '', deskriptor: kosong() }] }))}>
-                  + Tambah indikator
+                <button type="button" className="kir-link-btn" onClick={() => ubahAspek(ai, (a) => ({ ...a, indikator: [...a.indikator, { nama: '', deskriptor: kosong(nLevel) }] }))}>
+                  + Tambah item penilaian
                 </button>
               </section>
             );
@@ -350,14 +396,14 @@ export default function RubrikEditor({ jenis, onChanged }: { jenis: Jenis[]; onC
             <button
               type="button"
               className="kir-link-btn"
-              onClick={() => ubah((d) => ({ ...d, aspek: [...d.aspek, { kode: String.fromCharCode(65 + d.aspek.length), nama: '', indikator: [{ nama: '', deskriptor: kosong() }] }] }))}
+              onClick={() => ubah((d) => ({ ...d, aspek: [...d.aspek, { kode: String.fromCharCode(65 + d.aspek.length), nama: '', indikator: [{ nama: '', deskriptor: kosong(nLevel) }] }] }))}
             >
               + Tambah aspek
             </button>
           )}
 
           <section className="kir-card kir-section">
-            <h2>Kategori nilai</h2>
+            <h2 className="kir-h2">Kategori nilai</h2>
             <div className="kir-ed-kat">
               <div className="kir-ed-kat-head">
                 <span>Nilai minimal</span>
@@ -385,7 +431,7 @@ export default function RubrikEditor({ jenis, onChanged }: { jenis: Jenis[]; onC
             <div className="kir-summary">
               <span className="kir-muted">Ada perubahan yang belum disimpan.</span>
               <div className="kir-summary-actions">
-                <Button variant="cancel" onClick={() => setDraft(clone(rubrik.data))} disabled={busy}>Batal</Button>
+                <Button variant="cancel" onClick={() => setDraft(normal(rubrik.data))} disabled={busy}>Batal</Button>
                 <Button variant="primary" onClick={simpan} disabled={busy} isLoading={busy}>Simpan</Button>
               </div>
             </div>

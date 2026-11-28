@@ -24,7 +24,7 @@ export interface PageRequirement {
 
 export const PAGE_ROLE_REQUIREMENTS: Record<string, PageRequirement> = {
     'inventaris': { allowedRoles: ['ADMIN', 'ADMINISTRATOR', 'GURU', 'SISWA', 'STAF', 'TENDIK', 'KTU', 'WKM_SARPRAS', 'OP_INVENTARIS'], defaultAction: 'view', roleActions: { 'ADMIN': 'manage', 'ADMINISTRATOR': 'manage', 'OP_INVENTARIS': 'manage', 'KTU': 'manage', 'WKM_SARPRAS': 'manage' }, description: 'Daftar barang dan peminjaman inventaris' },
-    'kir': { allowedRoles: ['ADMIN', 'ADMINISTRATOR', 'GURU'], defaultAction: 'manage', description: 'Penilaian proposal Karya Ilmiah Remaja (KIR) siswa' },
+    'kir': { allowedRoles: ['ADMIN', 'ADMINISTRATOR'], defaultAction: 'manage', description: 'Penilaian KIR siswa; penguji diberi akses per user dari tab Penguji' },
     'e-sertifikat': { allowedRoles: ['ADMIN', 'ADMINISTRATOR', 'GURU', 'STAF', 'TENDIK', 'KAMAD', 'KTU'], defaultAction: 'manage', description: 'Kelola dan terbitkan e-sertifikat kegiatan' },
     // === DASHBOARD & INFO ===
     'dashboard': { allowedRoles: ['ADMIN', 'GURU', 'WALI_KELAS', 'SISWA'], defaultAction: 'view', description: 'Dashboard utama' },
