@@ -167,7 +167,7 @@ function ResponsesContent() {
                     style={{
                         marginBottom: '24px',
                         borderRadius: '8px',
-                        background: 'linear-gradient(135deg, #3083ff 0%, #c2185b 100%)',
+                        background: 'linear-gradient(135deg, #3083ff 0%, #1d5fd1 100%)',
                         padding: '24px 32px',
                         boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06)'
                     }}
@@ -333,7 +333,7 @@ function ResponsesContent() {
                 style={{ 
                     marginBottom: '24px',
                     borderRadius: '8px',
-                    background: 'linear-gradient(135deg, #3083ff 0%, #c2185b 100%)',
+                    background: 'linear-gradient(135deg, #3083ff 0%, #1d5fd1 100%)',
                     padding: '24px 32px',
                     boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06)'
                 }}
