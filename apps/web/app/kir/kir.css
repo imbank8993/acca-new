@@ -198,6 +198,21 @@
 .kir-terpilih li span:first-child { flex: 1; min-width: 0; font-weight: 500; }
 .kir-terpilih button { border: 0; background: none; color: var(--n-muted, #64748b); cursor: pointer; padding: 2px 6px; }
 
+/* Daftar rubrik (lipat) */
+.kir-rubrik-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.kir-rubrik-head .kir-h2 { margin: 0; }
+.kir-rubrik-item { display: flex; align-items: center; gap: 8px; padding: 6px 10px 6px 4px; }
+.kir-rubrik-item.is-open { border-color: rgba(48, 131, 255, 0.45); }
+.kir-rubrik-item.is-nonaktif .kir-rubrik-nama { color: var(--n-muted, #64748b); }
+.kir-rubrik-toggle {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; text-align: left;
+  border: 0; background: none; color: inherit; font: inherit; padding: 8px 10px; border-radius: 8px; cursor: pointer;
+}
+.kir-rubrik-toggle:hover { background: var(--n-surface, #f8fafc); }
+.kir-rubrik-toggle i { color: var(--n-muted, #64748b); }
+.kir-rubrik-nama { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kir-rubrik-isi { display: flex; flex-direction: column; gap: 16px; padding-left: 16px; border-left: 2px solid rgba(48, 131, 255, 0.25); margin-left: 12px; }
+
 /* Import Excel */
 .kir-impor-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .kir-impor-row select {
@@ -230,6 +245,8 @@
   .kir-toolbar-actions { margin-left: 0; }
   .kir-ed-bobot span { display: none; }
   .kir-ed-opsi, .kir-ed-desk { padding-left: 0; }
+  .kir-rubrik-isi { padding-left: 0; margin-left: 0; border-left: 0; }
+  .kir-rubrik-item { flex-wrap: wrap; }
   .kir-ed-kat-head { display: none; }
   .kir-ed-kat-row { grid-template-columns: 80px minmax(0, 1fr) 32px; }
   .kir-ed-kat-row input:nth-child(3) { grid-column: 1 / 3; }

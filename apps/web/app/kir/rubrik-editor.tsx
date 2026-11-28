@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Swal from 'sweetalert2';
 import { Button } from '@/components/ui/Button';
+import { ActionButton, ActionGroup } from '@/components/ui/ActionButtons';
 import { Spinner } from '@/components/ui/Spinner';
 import { Modal, ModalBody, ModalField } from '@/components/ui/Modal';
 import {
@@ -62,18 +63,23 @@ function IconBtn({ icon, title, onClick, disabled, danger }: { icon: string; tit
 }
 
 export default function RubrikEditor({ jenis, onChanged }: { jenis: Jenis[]; onChanged: (msg: string) => void }) {
-  const [pilihId, setPilihId] = useState('');
+  const [bukaId, setBukaId] = useState<string | null>(null);
+  const [riwayatJenis, setRiwayatJenis] = useState<Jenis | null>(null);
   const [rubrik, setRubrik] = useState<RubrikVersi | null>(null);
   const [draft, setDraft] = useState<RubrikData | null>(null);
   const [riwayat, setRiwayat] = useState<RubrikRiwayat[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  const pilih = jenis.find((j) => j.id === pilihId) || jenis[0];
+  const pilih = jenis.find((j) => j.id === bukaId) || null;
   const aktifId = pilih?.rubrik_aktif?.id;
 
   useEffect(() => {
-    if (!aktifId) return;
+    if (!aktifId) {
+      setRubrik(null);
+      setDraft(null);
+      return;
+    }
     let alive = true;
     setRubrik(null);
     kirApi(`rubrik/${aktifId}`)
@@ -120,14 +126,13 @@ export default function RubrikEditor({ jenis, onChanged }: { jenis: Jenis[]; onC
     });
     if (!res.isConfirmed) return;
     await jalankan(async () => {
-      const j = await kirApi('jenis', 'POST', { nama: res.value, salin_dari: pilih?.id });
-      setPilihId(j.id);
+      const j = await kirApi('jenis', 'POST', { nama: res.value, salin_dari: (pilih || jenis[0])?.id });
+      setBukaId(j.id);
       return `${j.nama} ditambahkan.`;
     });
   };
 
-  const gantiNama = async () => {
-    if (!pilih) return;
+  const gantiNama = async (pilih: Jenis) => {
     const res = await Swal.fire({
       title: 'Ubah nama',
       input: 'text',
@@ -145,8 +150,7 @@ export default function RubrikEditor({ jenis, onChanged }: { jenis: Jenis[]; onC
     });
   };
 
-  const toggleArsip = async () => {
-    if (!pilih) return;
+  const toggleArsip = async (pilih: Jenis) => {
     const arsip = pilih.aktif;
     const res = await Swal.fire({
       title: arsip ? `Nonaktifkan ${pilih.nama}?` : `Aktifkan ${pilih.nama}?`,
@@ -180,10 +184,9 @@ export default function RubrikEditor({ jenis, onChanged }: { jenis: Jenis[]; onC
     });
   };
 
-  const rubrikStandar = async () => {
-    if (!rubrik) return;
+  const rubrikStandar = async (j: Jenis) => {
     const res = await Swal.fire({
-      title: 'Gunakan rubrik standar?',
+      title: `Gunakan rubrik standar untuk ${j.nama}?`,
       text: 'Isi rubrik diganti dengan rubrik standar Proposal KIR Kelas XI.',
       icon: 'question',
       showCancelButton: true,
@@ -192,15 +195,15 @@ export default function RubrikEditor({ jenis, onChanged }: { jenis: Jenis[]; onC
     });
     if (!res.isConfirmed) return;
     await jalankan(async () => {
-      await kirApi('rubrik', 'POST', { jenis_id: rubrik.jenis_id, reset: true });
+      await kirApi('rubrik', 'POST', { jenis_id: j.id, reset: true });
       return 'Rubrik standar digunakan.';
     });
   };
 
-  const bukaRiwayat = async () => {
-    if (!rubrik) return;
+  const bukaRiwayat = async (j: Jenis) => {
     try {
-      setRiwayat(await kirApi(`rubrik/riwayat?jenis_id=${rubrik.jenis_id}`));
+      setRiwayat(await kirApi(`rubrik/riwayat?jenis_id=${j.id}`));
+      setRiwayatJenis(j);
     } catch (e) {
       setError(errorMessage(e));
     }
@@ -250,24 +253,26 @@ export default function RubrikEditor({ jenis, onChanged }: { jenis: Jenis[]; onC
     if (res.isConfirmed) ubah((d) => ({ ...d, aspek: d.aspek.filter((_, i) => i !== ai) }));
   };
 
-  if (!pilih) return null;
+  const toggleBuka = async (j: Jenis) => {
+    if (berubah) {
+      const res = await Swal.fire({
+        title: 'Buang perubahan?',
+        text: 'Perubahan rubrik yang belum disimpan akan hilang.',
+        icon: 'warning',
+        showCancelButton: true,
+        confirmButtonText: 'Buang',
+        cancelButtonText: 'Batal',
+      });
+      if (!res.isConfirmed) return;
+    }
+    setBukaId((id) => (id === j.id ? null : j.id));
+  };
 
   return (
     <div className="kir-editor">
-      <div className="kir-card kir-toolbar">
-        <select value={pilih.id} onChange={(e) => setPilihId(e.target.value)} disabled={berubah} title={berubah ? 'Simpan atau batalkan perubahan dulu' : undefined}>
-          {jenis.map((j) => (
-            <option key={j.id} value={j.id}>{j.nama}{j.aktif ? '' : ' (nonaktif)'}</option>
-          ))}
-        </select>
-        {rubrik && <span className="kir-muted">Versi {rubrik.versi}</span>}
-        <div className="kir-toolbar-actions">
-          <Button variant="ghost" size="sm" onClick={tambahJenis} disabled={busy || berubah}>Tambah jenis</Button>
-          <Button variant="ghost" size="sm" onClick={gantiNama} disabled={busy}>Ubah nama</Button>
-          <Button variant="ghost" size="sm" onClick={toggleArsip} disabled={busy}>{pilih.aktif ? 'Nonaktifkan' : 'Aktifkan'}</Button>
-          <Button variant="ghost" size="sm" onClick={bukaRiwayat} disabled={busy || !rubrik}>Riwayat</Button>
-          <Button variant="ghost" size="sm" onClick={rubrikStandar} disabled={busy || !rubrik}>Gunakan rubrik standar</Button>
-        </div>
+      <div className="kir-rubrik-head">
+        <h2 className="kir-h2">Rubrik penilaian</h2>
+        <ActionButton action="add" tooltip="Tambah jenis penilaian" onClick={tambahJenis} disabled={busy || berubah} />
       </div>
 
       {error && (
@@ -277,169 +282,200 @@ export default function RubrikEditor({ jenis, onChanged }: { jenis: Jenis[]; onC
         </div>
       )}
 
-      {!rubrik || !draft ? (
-        <div className="kir-card kir-loading"><Spinner variant="buble" size={28} /></div>
-      ) : (
-        <>
-          <section className="kir-card kir-section">
-            <div className="kir-fields">
-              <ModalField label="Judul form">
-                <input maxLength={300} value={draft.judul} onChange={(e) => ubah((d) => ({ ...d, judul: e.target.value }))} />
-              </ModalField>
-              <ModalField label="Petunjuk">
-                <textarea rows={2} maxLength={3000} value={draft.petunjuk} onChange={(e) => ubah((d) => ({ ...d, petunjuk: e.target.value }))} />
-              </ModalField>
-              <ModalField label="Skala skor" hint="Urutkan dari skor tertinggi. Menambah atau menghapus tingkat ikut mengubah kolom deskriptor di semua item.">
-                <div className="kir-skala">
-                  {(draft.skala || []).map((l, i) => (
-                    <div key={i} className="kir-skala-row">
-                      <input type="number" min={0} max={100} value={l.skor} aria-label="Skor" onChange={(e) => ubahLevel(i, { skor: Number(e.target.value) })} />
-                      <input maxLength={40} value={l.label} placeholder="Label, mis. Sangat baik" aria-label="Label skor" onChange={(e) => ubahLevel(i, { label: e.target.value })} />
-                      <IconBtn icon="trash" title="Hapus tingkat" danger onClick={() => hapusLevel(i)} disabled={nLevel <= 2} />
-                    </div>
-                  ))}
-                </div>
-                {nLevel < 10 && (
-                  <button type="button" className="kir-link-btn" onClick={tambahLevel}>+ Tambah tingkat skor</button>
-                )}
-              </ModalField>
+      {jenis.map((j) => {
+        const buka = j.id === bukaId;
+        return (
+          <React.Fragment key={j.id}>
+            <div className={`kir-card kir-rubrik-item ${buka ? 'is-open' : ''} ${j.aktif ? '' : 'is-nonaktif'}`}>
+              <button type="button" className="kir-rubrik-toggle" onClick={() => toggleBuka(j)} aria-expanded={buka}>
+                <i className={`bi bi-chevron-${buka ? 'down' : 'right'}`} />
+                <span className="kir-rubrik-nama">{j.nama}</span>
+                <span className="kir-muted kir-small">Versi {j.rubrik_aktif?.versi ?? '-'}</span>
+                {!j.aktif && <span className="kir-badge draft">Nonaktif</span>}
+              </button>
+              <ActionGroup>
+                <ActionButton action="edit" tooltip="Ubah nama" onClick={() => gantiNama(j)} disabled={busy} />
+                <ActionButton
+                  action="toggle"
+                  tooltip={j.aktif ? 'Nonaktifkan' : 'Aktifkan'}
+                  icon={<i className={`bi bi-toggle-${j.aktif ? 'on' : 'off'}`} />}
+                  onClick={() => toggleArsip(j)}
+                  disabled={busy}
+                />
+                <ActionButton action="view" tooltip="Riwayat versi" icon={<i className="bi bi-clock-history" />} onClick={() => bukaRiwayat(j)} disabled={busy} />
+                <ActionButton action="replace" tooltip="Gunakan rubrik standar" icon={<i className="bi bi-arrow-counterclockwise" />} onClick={() => rubrikStandar(j)} disabled={busy || (buka && berubah)} />
+              </ActionGroup>
             </div>
-          </section>
-
-          {draft.aspek.map((aspek, ai) => {
-            const awal = draft.aspek.slice(0, ai).reduce((s, a) => s + a.indikator.length, 0);
-            return (
-              <section key={ai} className="kir-card kir-section">
-                <div className="kir-ed-row">
-                  <input className="kir-ed-kode" maxLength={4} value={aspek.kode} onChange={(e) => ubahAspek(ai, (a) => ({ ...a, kode: e.target.value.toUpperCase() }))} aria-label="Kode aspek" />
-                  <input className="kir-ed-grow kir-ed-strong" maxLength={300} value={aspek.nama} placeholder="Nama aspek" onChange={(e) => ubahAspek(ai, (a) => ({ ...a, nama: e.target.value }))} />
-                  <IconBtn icon="arrow-up" title="Naikkan" onClick={() => ubah((d) => ({ ...d, aspek: geser(d.aspek, ai, -1) }))} disabled={ai === 0} />
-                  <IconBtn icon="arrow-down" title="Turunkan" onClick={() => ubah((d) => ({ ...d, aspek: geser(d.aspek, ai, 1) }))} disabled={ai === draft.aspek.length - 1} />
-                  <IconBtn icon="trash" title="Hapus aspek" danger onClick={() => hapusAspek(ai)} disabled={draft.aspek.length <= 1} />
-                </div>
-
-                {aspek.indikator.map((ind, ii) => (
-                  <div key={ii} className="kir-ed-ind">
-                    <div className="kir-ed-row">
-                      <span className="kir-ed-no">{awal + ii + 1}</span>
-                      <input className="kir-ed-grow" maxLength={300} value={ind.nama} placeholder="Nama item penilaian" onChange={(e) => ubahInd(ai, ii, (x) => ({ ...x, nama: e.target.value }))} />
-                      <label className="kir-ed-bobot" title="Bobot: skor item dikalikan angka ini">
-                        <span>Bobot</span>
-                        <input
-                          type="number"
-                          min={1}
-                          max={10}
-                          value={ind.bobot ?? 1}
-                          onChange={(e) => ubahInd(ai, ii, (x) => {
-                            const b = Number(e.target.value);
-                            const rest = { ...x };
-                            delete rest.bobot;
-                            return b > 1 ? { ...rest, bobot: b } : rest;
-                          })}
-                        />
-                      </label>
-                      <IconBtn icon="arrow-up" title="Naikkan" onClick={() => ubahAspek(ai, (a) => ({ ...a, indikator: geser(a.indikator, ii, -1) }))} disabled={ii === 0} />
-                      <IconBtn icon="arrow-down" title="Turunkan" onClick={() => ubahAspek(ai, (a) => ({ ...a, indikator: geser(a.indikator, ii, 1) }))} disabled={ii === aspek.indikator.length - 1} />
-                      <IconBtn icon="trash" title="Hapus indikator" danger onClick={() => ubahAspek(ai, (a) => ({ ...a, indikator: a.indikator.filter((_, i) => i !== ii) }))} disabled={aspek.indikator.length <= 1} />
-                    </div>
-
-                    <div className="kir-ed-opsi">
-                      <label>
-                        <input type="checkbox" checked={!!ind.varian} onChange={(e) => setPerPendekatan(ai, ii, e.target.checked)} />
-                        Beda per pendekatan
-                      </label>
-                      {ind.varian &&
-                        KIR_VARIAN.map((v) => (
-                          <label key={v}>
-                            <input type="checkbox" checked={!!ind.varian?.[v]} onChange={() => toggleVarian(ai, ii, v)} />
-                            {KIR_LABEL_VARIAN[v]}
-                          </label>
-                        ))}
-                    </div>
-
-                    {(ind.varian ? KIR_VARIAN.filter((v) => ind.varian?.[v]) : [null]).map((v) => {
-                      const desk = v ? ind.varian![v]! : ind.deskriptor || kosong(nLevel);
-                      return (
-                        <div key={v || 'tunggal'} className="kir-ed-desk">
-                          {v && <div className="kir-ed-desk-label">{KIR_LABEL_VARIAN[v]}</div>}
-                          {(draft.skala || []).map((l, idx) => (
-                            <div key={idx} className="kir-ed-desk-row">
-                              <span>{l.skor}</span>
-                              <textarea
-                                rows={1}
-                                maxLength={1000}
-                                value={desk[idx] ?? ''}
-                                placeholder={l.label}
-                                onChange={(e) =>
-                                  ubahInd(ai, ii, (x) => {
-                                    const baru = [...(v ? x.varian![v]! : x.deskriptor || kosong(nLevel))] as KirDeskriptor;
-                                    baru[idx] = e.target.value;
-                                    return v ? { ...x, varian: { ...x.varian, [v]: baru } } : { ...x, deskriptor: baru };
-                                  })
-                                }
-                              />
+            {buka && (
+              <div className="kir-rubrik-isi">
+      {!rubrik || !draft ? (
+                <div className="kir-card kir-loading"><Spinner variant="buble" size={28} /></div>
+              ) : (
+                <>
+                  <section className="kir-card kir-section">
+                    <div className="kir-fields">
+                      <ModalField label="Judul form">
+                        <input maxLength={300} value={draft.judul} onChange={(e) => ubah((d) => ({ ...d, judul: e.target.value }))} />
+                      </ModalField>
+                      <ModalField label="Petunjuk">
+                        <textarea rows={2} maxLength={3000} value={draft.petunjuk} onChange={(e) => ubah((d) => ({ ...d, petunjuk: e.target.value }))} />
+                      </ModalField>
+                      <ModalField label="Skala skor" hint="Urutkan dari skor tertinggi. Menambah atau menghapus tingkat ikut mengubah kolom deskriptor di semua item.">
+                        <div className="kir-skala">
+                          {(draft.skala || []).map((l, i) => (
+                            <div key={i} className="kir-skala-row">
+                              <input type="number" min={0} max={100} value={l.skor} aria-label="Skor" onChange={(e) => ubahLevel(i, { skor: Number(e.target.value) })} />
+                              <input maxLength={40} value={l.label} placeholder="Label, mis. Sangat baik" aria-label="Label skor" onChange={(e) => ubahLevel(i, { label: e.target.value })} />
+                              <IconBtn icon="trash" title="Hapus tingkat" danger onClick={() => hapusLevel(i)} disabled={nLevel <= 2} />
                             </div>
                           ))}
                         </div>
-                      );
-                    })}
-                  </div>
-                ))}
-                <button type="button" className="kir-link-btn" onClick={() => ubahAspek(ai, (a) => ({ ...a, indikator: [...a.indikator, { nama: '', deskriptor: kosong(nLevel) }] }))}>
-                  + Tambah item penilaian
-                </button>
-              </section>
-            );
-          })}
-
-          {draft.aspek.length < 8 && (
-            <button
-              type="button"
-              className="kir-link-btn"
-              onClick={() => ubah((d) => ({ ...d, aspek: [...d.aspek, { kode: String.fromCharCode(65 + d.aspek.length), nama: '', indikator: [{ nama: '', deskriptor: kosong(nLevel) }] }] }))}
-            >
-              + Tambah aspek
-            </button>
-          )}
-
-          <section className="kir-card kir-section">
-            <h2 className="kir-h2">Kategori nilai</h2>
-            <div className="kir-ed-kat">
-              <div className="kir-ed-kat-head">
-                <span>Nilai minimal</span>
-                <span>Kategori</span>
-                <span>Keputusan</span>
-                <span />
+                        {nLevel < 10 && (
+                          <button type="button" className="kir-link-btn" onClick={tambahLevel}>+ Tambah tingkat skor</button>
+                        )}
+                      </ModalField>
+                    </div>
+                  </section>
+        
+                  {draft.aspek.map((aspek, ai) => {
+                    const awal = draft.aspek.slice(0, ai).reduce((s, a) => s + a.indikator.length, 0);
+                    return (
+                      <section key={ai} className="kir-card kir-section">
+                        <div className="kir-ed-row">
+                          <input className="kir-ed-kode" maxLength={4} value={aspek.kode} onChange={(e) => ubahAspek(ai, (a) => ({ ...a, kode: e.target.value.toUpperCase() }))} aria-label="Kode aspek" />
+                          <input className="kir-ed-grow kir-ed-strong" maxLength={300} value={aspek.nama} placeholder="Nama aspek" onChange={(e) => ubahAspek(ai, (a) => ({ ...a, nama: e.target.value }))} />
+                          <IconBtn icon="arrow-up" title="Naikkan" onClick={() => ubah((d) => ({ ...d, aspek: geser(d.aspek, ai, -1) }))} disabled={ai === 0} />
+                          <IconBtn icon="arrow-down" title="Turunkan" onClick={() => ubah((d) => ({ ...d, aspek: geser(d.aspek, ai, 1) }))} disabled={ai === draft.aspek.length - 1} />
+                          <IconBtn icon="trash" title="Hapus aspek" danger onClick={() => hapusAspek(ai)} disabled={draft.aspek.length <= 1} />
+                        </div>
+        
+                        {aspek.indikator.map((ind, ii) => (
+                          <div key={ii} className="kir-ed-ind">
+                            <div className="kir-ed-row">
+                              <span className="kir-ed-no">{awal + ii + 1}</span>
+                              <input className="kir-ed-grow" maxLength={300} value={ind.nama} placeholder="Nama item penilaian" onChange={(e) => ubahInd(ai, ii, (x) => ({ ...x, nama: e.target.value }))} />
+                              <label className="kir-ed-bobot" title="Bobot: skor item dikalikan angka ini">
+                                <span>Bobot</span>
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={10}
+                                  value={ind.bobot ?? 1}
+                                  onChange={(e) => ubahInd(ai, ii, (x) => {
+                                    const b = Number(e.target.value);
+                                    const rest = { ...x };
+                                    delete rest.bobot;
+                                    return b > 1 ? { ...rest, bobot: b } : rest;
+                                  })}
+                                />
+                              </label>
+                              <IconBtn icon="arrow-up" title="Naikkan" onClick={() => ubahAspek(ai, (a) => ({ ...a, indikator: geser(a.indikator, ii, -1) }))} disabled={ii === 0} />
+                              <IconBtn icon="arrow-down" title="Turunkan" onClick={() => ubahAspek(ai, (a) => ({ ...a, indikator: geser(a.indikator, ii, 1) }))} disabled={ii === aspek.indikator.length - 1} />
+                              <IconBtn icon="trash" title="Hapus indikator" danger onClick={() => ubahAspek(ai, (a) => ({ ...a, indikator: a.indikator.filter((_, i) => i !== ii) }))} disabled={aspek.indikator.length <= 1} />
+                            </div>
+        
+                            <div className="kir-ed-opsi">
+                              <label>
+                                <input type="checkbox" checked={!!ind.varian} onChange={(e) => setPerPendekatan(ai, ii, e.target.checked)} />
+                                Beda per pendekatan
+                              </label>
+                              {ind.varian &&
+                                KIR_VARIAN.map((v) => (
+                                  <label key={v}>
+                                    <input type="checkbox" checked={!!ind.varian?.[v]} onChange={() => toggleVarian(ai, ii, v)} />
+                                    {KIR_LABEL_VARIAN[v]}
+                                  </label>
+                                ))}
+                            </div>
+        
+                            {(ind.varian ? KIR_VARIAN.filter((v) => ind.varian?.[v]) : [null]).map((v) => {
+                              const desk = v ? ind.varian![v]! : ind.deskriptor || kosong(nLevel);
+                              return (
+                                <div key={v || 'tunggal'} className="kir-ed-desk">
+                                  {v && <div className="kir-ed-desk-label">{KIR_LABEL_VARIAN[v]}</div>}
+                                  {(draft.skala || []).map((l, idx) => (
+                                    <div key={idx} className="kir-ed-desk-row">
+                                      <span>{l.skor}</span>
+                                      <textarea
+                                        rows={1}
+                                        maxLength={1000}
+                                        value={desk[idx] ?? ''}
+                                        placeholder={l.label}
+                                        onChange={(e) =>
+                                          ubahInd(ai, ii, (x) => {
+                                            const baru = [...(v ? x.varian![v]! : x.deskriptor || kosong(nLevel))] as KirDeskriptor;
+                                            baru[idx] = e.target.value;
+                                            return v ? { ...x, varian: { ...x.varian, [v]: baru } } : { ...x, deskriptor: baru };
+                                          })
+                                        }
+                                      />
+                                    </div>
+                                  ))}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        ))}
+                        <button type="button" className="kir-link-btn" onClick={() => ubahAspek(ai, (a) => ({ ...a, indikator: [...a.indikator, { nama: '', deskriptor: kosong(nLevel) }] }))}>
+                          + Tambah item penilaian
+                        </button>
+                      </section>
+                    );
+                  })}
+        
+                  {draft.aspek.length < 8 && (
+                    <button
+                      type="button"
+                      className="kir-link-btn"
+                      onClick={() => ubah((d) => ({ ...d, aspek: [...d.aspek, { kode: String.fromCharCode(65 + d.aspek.length), nama: '', indikator: [{ nama: '', deskriptor: kosong(nLevel) }] }] }))}
+                    >
+                      + Tambah aspek
+                    </button>
+                  )}
+        
+                  <section className="kir-card kir-section">
+                    <h2 className="kir-h2">Kategori nilai</h2>
+                    <div className="kir-ed-kat">
+                      <div className="kir-ed-kat-head">
+                        <span>Nilai minimal</span>
+                        <span>Kategori</span>
+                        <span>Keputusan</span>
+                        <span />
+                      </div>
+                      {draft.kategori.map((k, i) => (
+                        <div key={i} className="kir-ed-kat-row">
+                          <input type="number" min={0} max={100} value={k.min} aria-label="Nilai minimal" onChange={(e) => ubah((d) => ({ ...d, kategori: d.kategori.map((x, j) => (j === i ? { ...x, min: Number(e.target.value) } : x)) }))} />
+                          <input maxLength={60} value={k.label} aria-label="Kategori" onChange={(e) => ubah((d) => ({ ...d, kategori: d.kategori.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)) }))} />
+                          <input maxLength={200} value={k.keputusan} aria-label="Keputusan" onChange={(e) => ubah((d) => ({ ...d, kategori: d.kategori.map((x, j) => (j === i ? { ...x, keputusan: e.target.value } : x)) }))} />
+                          <IconBtn icon="trash" title="Hapus kategori" danger onClick={() => ubah((d) => ({ ...d, kategori: d.kategori.filter((_, j) => j !== i) }))} disabled={draft.kategori.length <= 1} />
+                        </div>
+                      ))}
+                    </div>
+                    {draft.kategori.length < 8 && (
+                      <button type="button" className="kir-link-btn" onClick={() => ubah((d) => ({ ...d, kategori: [...d.kategori, { min: 0, label: '', keputusan: '' }] }))}>
+                        + Tambah kategori
+                      </button>
+                    )}
+                  </section>
+        
+                  {berubah && (
+                    <div className="kir-summary">
+                      <span className="kir-muted">Ada perubahan yang belum disimpan.</span>
+                      <div className="kir-summary-actions">
+                        <Button variant="cancel" onClick={() => setDraft(normal(rubrik.data))} disabled={busy}>Batal</Button>
+                        <Button variant="primary" onClick={simpan} disabled={busy} isLoading={busy}>Simpan</Button>
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
               </div>
-              {draft.kategori.map((k, i) => (
-                <div key={i} className="kir-ed-kat-row">
-                  <input type="number" min={0} max={100} value={k.min} aria-label="Nilai minimal" onChange={(e) => ubah((d) => ({ ...d, kategori: d.kategori.map((x, j) => (j === i ? { ...x, min: Number(e.target.value) } : x)) }))} />
-                  <input maxLength={60} value={k.label} aria-label="Kategori" onChange={(e) => ubah((d) => ({ ...d, kategori: d.kategori.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)) }))} />
-                  <input maxLength={200} value={k.keputusan} aria-label="Keputusan" onChange={(e) => ubah((d) => ({ ...d, kategori: d.kategori.map((x, j) => (j === i ? { ...x, keputusan: e.target.value } : x)) }))} />
-                  <IconBtn icon="trash" title="Hapus kategori" danger onClick={() => ubah((d) => ({ ...d, kategori: d.kategori.filter((_, j) => j !== i) }))} disabled={draft.kategori.length <= 1} />
-                </div>
-              ))}
-            </div>
-            {draft.kategori.length < 8 && (
-              <button type="button" className="kir-link-btn" onClick={() => ubah((d) => ({ ...d, kategori: [...d.kategori, { min: 0, label: '', keputusan: '' }] }))}>
-                + Tambah kategori
-              </button>
             )}
-          </section>
+          </React.Fragment>
+        );
+      })}
 
-          {berubah && (
-            <div className="kir-summary">
-              <span className="kir-muted">Ada perubahan yang belum disimpan.</span>
-              <div className="kir-summary-actions">
-                <Button variant="cancel" onClick={() => setDraft(normal(rubrik.data))} disabled={busy}>Batal</Button>
-                <Button variant="primary" onClick={simpan} disabled={busy} isLoading={busy}>Simpan</Button>
-              </div>
-            </div>
-          )}
-        </>
-      )}
-
-      <Modal open={!!riwayat} onClose={() => setRiwayat(null)} size="md" title={`Riwayat rubrik ${pilih.nama}`} icon="clock-history">
+      <Modal open={!!riwayat} onClose={() => setRiwayat(null)} size="md" title={`Riwayat rubrik ${riwayatJenis?.nama ?? ''}`} icon="clock-history">
         <ModalBody>
           <table className="kir-table">
             <thead>
