@@ -318,3 +318,19 @@
 .kir-rata-sel { color: #2563eb; }
 .kir-rata-sel .kir-strong { color: #2563eb; }
 .kir-table td.kir-num .kir-badge { margin-top: 4px; }
+
+/* Penguji karya: satu baris di bawah nama siswa */
+.kir-penguji-baris {
+  margin-top: 6px;
+  display: flex; align-items: baseline; gap: 6px;
+  font-size: 0.75rem; color: var(--n-muted, #64748b);
+  overflow-wrap: anywhere;
+}
+.kir-penguji-baris .bi { flex-shrink: 0; }
+
+/* Nilai draf: abu-abu miring dengan ikon pensil, tanpa badge */
+.kir-nilai-draf {
+  display: inline-flex; align-items: baseline; gap: 5px;
+  color: var(--n-muted, #94a3b8); font-style: italic; font-weight: 500;
+}
+.kir-nilai-draf .bi { font-size: 0.72rem; font-style: normal; }

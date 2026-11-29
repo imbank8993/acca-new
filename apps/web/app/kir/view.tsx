@@ -456,13 +456,25 @@ export default function KirView({ user }: { user: { roles?: string[]; role?: str
                                       {a.kelas && <span className="kir-muted kir-small"> · {a.kelas}</span>}
                                     </div>
                                   ))}
+                                  <div className="kir-penguji-baris" title="Penguji">
+                                    <i className="bi bi-person-check" aria-hidden="true" />
+                                    <span className="sr-only">Penguji: </span>
+                                    {[...new Set(isi.map((x) => x.penilai_nama))].join(' | ')}
+                                  </div>
                                 </td>
                                 <td rowSpan={n}><div className="kir-judul">{pertama.judul}</div></td>
                               </>
                             )}
-                            <td className="kir-num" title={r.penilai_nama}>
-                              <span className="kir-strong">{nilaiText(r.nilai_akhir)}</span>
-                              {r.status !== 'Selesai' && <div><span className="kir-badge draft">{r.status}</span></div>}
+                            <td className="kir-num" title={r.status === 'Selesai' ? r.penilai_nama : `${r.penilai_nama} · Draf, belum selesai`}>
+                              {r.status === 'Selesai' ? (
+                                <span className="kir-strong">{nilaiText(r.nilai_akhir)}</span>
+                              ) : (
+                                <span className="kir-nilai-draf">
+                                  <i className="bi bi-pencil" aria-hidden="true" />
+                                  {nilaiText(r.nilai_akhir)}
+                                  <span className="sr-only"> (draf)</span>
+                                </span>
+                              )}
                             </td>
                             {idx === 0 && (
                               <td rowSpan={n} className="kir-num kir-rata-sel" title={g ? `Rata-rata dari ${g.penguji.join(', ')}` : undefined}>
