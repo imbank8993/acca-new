@@ -8,6 +8,7 @@ interface AttendanceDetail {
     status?: string;
     catatan?: string | null;
     keterangan?: string | null;
+    ref_ketidakhadiran_id?: string | null;
 }
 interface AttendanceSession {
     sesi_id: string;
@@ -18,6 +19,7 @@ interface AttendanceSession {
     absensi_detail?: AttendanceDetail[];
 }
 interface Absence {
+    id?: string | number | null;
     nisn: string;
     kelas: string;
     jenis: string;
@@ -35,10 +37,18 @@ interface Options {
     mode?: 'GURU' | 'ADMIN' | 'WALI';
     namaGuru?: string;
     nip?: string;
+    /** Tambahkan halaman rekap jumlah Izin/Sakit per kategori (ekspor wali kelas). */
+    rekapKategori?: boolean;
 }
 type Mark = 'H' | 'I' | 'S' | 'A' | 'L' | '-';
 const MONTHS = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
 const KIND: Record<string, string> = { I: 'Izin', S: 'Sakit', A: 'Alpa' };
+// Kategori mengikuti kolom `status` pada data ketidakhadiran (lihat form tambah ketidakhadiran).
+export const IZIN_KATEGORI = [{ key: 'PERSONAL', label: 'Personal' }, { key: 'MADRASAH', label: 'Madrasah' }] as const;
+export const SAKIT_KATEGORI = [{ key: 'RINGAN', label: 'Ringan' }, { key: 'SEDANG', label: 'Sedang' }, { key: 'KONTROL', label: 'Kontrol' }, { key: 'BERAT', label: 'Berat' }] as const;
+/** Hari Izin/Sakit tanpa catatan ketidakhadiran (atau kategorinya tidak dikenal). */
+export const TANPA_KATEGORI = 'LAINNYA';
+type KategoriCount = Record<string, number>;
 const BLUE: [number, number, number] = [34, 83, 150];
 const MUTED: [number, number, number] = [100, 116, 139];
 
@@ -119,11 +129,70 @@ export function buildAbsensiReportData(payload: Payload, options: Options) {
             keterangan: detail?.keterangan?.trim() || detail?.catatan?.trim() || 'Tanpa keterangan tambahan' });
     }
     notes.sort((a, b) => a.kelas.localeCompare(b.kelas) || a.nama.localeCompare(b.nama, 'id') || a.mulai.localeCompare(b.mulai));
-    return { reports, notes };
+    return { reports, notes, kategori: buildKategori(reports, payload.ketidakhadiran || []) };
+}
+
+interface MonthlyReport {
+    kelas: string;
+    month: string;
+    label: string;
+    mapelNames: string[];
+    dates: string[];
+    rows: { nisn: string; nama: string; details: Map<string, AttendanceDetail>; cells: (Mark | '')[] }[];
+}
+
+/**
+ * Rekap jumlah hari Izin (Personal/Madrasah) dan Sakit (Ringan/Sedang/Kontrol/Berat) per siswa,
+ * satu tabel per kelas untuk seluruh bulan yang diekspor. Yang dihitung adalah sel I/S pada
+ * tabel bulanan, sehingga jumlahnya selalu sama dengan kolom I dan S di daftar hadir.
+ */
+function buildKategori(reports: MonthlyReport[], absences: Absence[]) {
+    const byId = new Map(absences.filter(a => a.id != null).map(a => [String(a.id), a]));
+    const byNisn = new Map<string, Absence[]>();
+    for (const a of absences) byNisn.set(a.nisn, [...(byNisn.get(a.nisn) || []), a]);
+    type KategoriRow = { nisn: string; nama: string; izin: KategoriCount; sakit: KategoriCount };
+    type KelasEntry = { kelas: string; reports: MonthlyReport[]; rows: Map<string, KategoriRow> };
+    const kelasMap = new Map<string, KelasEntry>();
+    for (const report of reports) {
+        const entry: KelasEntry = kelasMap.get(report.kelas) || { kelas: report.kelas, reports: [], rows: new Map() };
+        entry.reports.push(report);
+        for (const student of report.rows) {
+            const row: KategoriRow = entry.rows.get(student.nisn) || { nisn: student.nisn, nama: student.nama, izin: {}, sakit: {} };
+            report.dates.forEach((date, i) => {
+                const value = student.cells[i];
+                if (value !== 'I' && value !== 'S') return;
+                const ref = student.details.get(date)?.ref_ketidakhadiran_id;
+                const linked = ref ? byId.get(String(ref)) : undefined;
+                const absence = (linked && mark(linked.jenis) === value ? linked : undefined)
+                    || (byNisn.get(student.nisn) || []).find(a => a.kelas === report.kelas && mark(a.jenis) === value
+                        && a.tgl_mulai.slice(0, 10) <= date && a.tgl_selesai.slice(0, 10) >= date);
+                const status = String(absence?.status || '').trim().toUpperCase();
+                const known: readonly { key: string }[] = value === 'I' ? IZIN_KATEGORI : SAKIT_KATEGORI;
+                const key = known.some(k => k.key === status) ? status : TANPA_KATEGORI;
+                const bucket = value === 'I' ? row.izin : row.sakit;
+                bucket[key] = (bucket[key] || 0) + 1;
+            });
+            entry.rows.set(student.nisn, row);
+        }
+        kelasMap.set(report.kelas, entry);
+    }
+    return [...kelasMap.values()].sort((a, b) => a.kelas.localeCompare(b.kelas)).map(entry => {
+        const rows = [...entry.rows.values()].sort((a, b) => a.nama.localeCompare(b.nama, 'id'));
+        const months = [...entry.reports].sort((a, b) => a.month.localeCompare(b.month));
+        const index = (m: string) => { const [y, mm] = m.split('-').map(Number); return y * 12 + mm; };
+        const contiguous = months.every((r, i) => !i || index(r.month) - index(months[i - 1].month) === 1);
+        const periode = months.length === 1 ? months[0].label
+            : contiguous ? `${months[0].label} - ${months[months.length - 1].label}` : months.map(r => r.label).join(', ');
+        const mapelNames = [...new Set(months.flatMap(r => r.mapelNames))].sort((a, b) => a.localeCompare(b, 'id'));
+        return {
+            kelas: entry.kelas, periode, mapelNames, rows,
+            lainnya: { izin: rows.some(r => r.izin[TANPA_KATEGORI]), sakit: rows.some(r => r.sakit[TANPA_KATEGORI]) },
+        };
+    });
 }
 
 export function createAbsensiPdf(payload: Payload, options: Options) {
-    const { reports, notes } = buildAbsensiReportData(payload, options);
+    const { reports, notes, kategori } = buildAbsensiReportData(payload, options);
     if (!reports.length) throw new Error('Tidak ada rekap absensi untuk periode yang dipilih.');
     const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4', compress: true });
     const width = doc.internal.pageSize.getWidth(), height = doc.internal.pageSize.getHeight();
@@ -184,6 +253,59 @@ export function createAbsensiPdf(payload: Payload, options: Options) {
                 willDrawPage: () => header.draw(), rowPageBreak: 'avoid',
             });
         }
+    }
+    if (options.rekapKategori) for (const rekap of kategori) {
+        doc.addPage('a4', 'landscape');
+        const subtitle = [{ label: 'Kelas / Periode', value: `${rekap.kelas} | ${rekap.periode}` }, { label: 'Tahun ajaran', value: options.tahunAjaran }];
+        const header = reportHeader('Rekap Kategori Izin dan Sakit', subtitle, rekap.mapelNames);
+        const { tableTop } = header;
+        const lainnya = { key: TANPA_KATEGORI, label: 'Tanpa kategori' };
+        const izinCols = [...IZIN_KATEGORI, ...(rekap.lainnya.izin ? [lainnya] : [])];
+        const sakitCols = [...SAKIT_KATEGORI, ...(rekap.lainnya.sakit ? [lainnya] : [])];
+        const izinEnd = 3 + izinCols.length;            // kolom "Jumlah" izin
+        const sakitEnd = izinEnd + 1 + sakitCols.length; // kolom "Jumlah" sakit
+        const sum = (c: KategoriCount) => Object.values(c).reduce((a, b) => a + b, 0);
+        const line = (izin: KategoriCount, sakit: KategoriCount) => [
+            ...izinCols.map(k => izin[k.key] || 0), sum(izin), ...sakitCols.map(k => sakit[k.key] || 0), sum(sakit),
+        ];
+        const total = (pick: 'izin' | 'sakit') => rekap.rows.reduce<KategoriCount>((acc, r) => {
+            for (const [k, v] of Object.entries(r[pick])) acc[k] = (acc[k] || 0) + v;
+            return acc;
+        }, {});
+        const countWidth = 16, countCols = sakitEnd - 2;
+        const columnStyles: Record<number, Partial<Styles>> = {
+            0: { cellWidth: 9 }, 1: { cellWidth: 24, fontSize: 7 }, 2: { cellWidth: usable - 33 - countCols * countWidth, halign: 'left' },
+        };
+        for (let i = 3; i <= sakitEnd; i++) columnStyles[i] = { cellWidth: countWidth, fontStyle: i === izinEnd || i === sakitEnd ? 'bold' : 'normal' };
+        const head: CellInput[][] = [
+            [{ content: 'No', rowSpan: 2 }, { content: 'NISN', rowSpan: 2 }, { content: 'Nama siswa', rowSpan: 2 },
+                { content: 'Izin', colSpan: izinCols.length + 1 }, { content: 'Sakit', colSpan: sakitCols.length + 1 }],
+            [...izinCols.map(k => k.label), 'Jumlah', ...sakitCols.map(k => k.label), 'Jumlah'],
+        ];
+        // Catatan ikut sebagai baris foot agar selalu menempel di bawah baris jumlah (tidak terlempar sendirian ke halaman baru).
+        const note = 'Angka menunjukkan jumlah hari Izin/Sakit pada hari efektif dalam periode di atas, dikelompokkan menurut kategori pada data ketidakhadiran.'
+            + (rekap.lainnya.izin || rekap.lainnya.sakit ? '\nTanpa kategori = Izin/Sakit yang tercatat di absensi tanpa data ketidakhadiran berkategori.' : '');
+        const foot: CellInput[][] = [
+            [{ content: 'Jumlah kelas', colSpan: 3, styles: { halign: 'right' } }, ...line(total('izin'), total('sakit'))],
+            [{ content: note, colSpan: sakitEnd + 1, styles: { halign: 'left', fontStyle: 'normal', fontSize: 7, textColor: MUTED, fillColor: false, lineWidth: 0, cellPadding: { top: 3, bottom: 0, left: 0, right: 0 } } }],
+        ];
+        autoTable(doc, {
+            startY: tableTop, margin: { top: tableTop, bottom: 20, left: margin, right: margin }, theme: 'grid',
+            head, body: rekap.rows.map((r, i) => [i + 1, r.nisn, r.nama, ...line(r.izin, r.sakit)]), foot, showFoot: 'lastPage',
+            styles: { ...styles, fontSize: 7, cellPadding: { top: 1.4, bottom: 1.4, left: 1.5, right: 1.5 }, halign: 'center' }, headStyles, columnStyles, rowPageBreak: 'avoid',
+            footStyles: { fillColor: [238, 243, 250], textColor: BLUE, fontStyle: 'bold', halign: 'center', lineColor: [208, 216, 227] },
+            willDrawPage: () => header.draw(),
+            didParseCell: ({ section, cell, column }) => {
+                if (column.index < 3) return;
+                const izin = column.index <= izinEnd;
+                if (section === 'head') { cell.styles.fillColor = izin ? [28, 112, 69] : [141, 91, 13]; return; }
+                if (section !== 'body') return;
+                if (cell.raw === 0) { cell.styles.textColor = [176, 186, 201]; return; }
+                cell.styles.fontStyle = 'bold';
+                cell.styles.textColor = izin ? [28, 112, 69] : [141, 91, 13];
+                if (column.index === izinEnd || column.index === sakitEnd) cell.styles.fillColor = izin ? [233, 247, 239] : [255, 246, 221];
+            },
+        });
     }
     if (notes.length) {
         doc.addPage('a4', 'landscape');

@@ -76,6 +76,55 @@ test('teacher and multi-class admin PDFs retain readable identity and separate m
  }
 });
 
+test('category recap counts Izin Personal/Madrasah and Sakit Ringan/Sedang/Kontrol/Berat per student',()=>{
+ const data=fixture();const s=data.sessions[0].absensi_detail.map(d=>d.nisn);
+ // Siswa 2: sakit 9 Sep tercatat "kontrol " (huruf kecil + spasi) -> dinormalkan ke KONTROL.
+ data.ketidakhadiran.push({id:'k-2',nisn:s[1],kelas:'X A',jenis:'SAKIT',status:'kontrol ',tgl_mulai:'2026-09-09',tgl_selesai:'2026-09-09',keterangan:'Kontrol ke dokter'});
+ // Siswa 4: izin personal 2 hari, dihubungkan lewat ref_ketidakhadiran_id.
+ data.ketidakhadiran.push({id:'k-4',nisn:s[3],kelas:'X A',jenis:'IZIN',status:'PERSONAL',tgl_mulai:'2026-09-21',tgl_selesai:'2026-09-22',keterangan:'Acara keluarga'});
+ for(const day of [20,21])Object.assign(data.sessions[day].absensi_detail[3],{status:'IZIN',ref_ketidakhadiran_id:'k-4'});
+ // Siswa 5: sakit tanpa data ketidakhadiran -> Tanpa kategori.
+ data.sessions[22].absensi_detail[4].status='SAKIT';
+ const {kategori,reports}=buildAbsensiReportData(data,options);
+ assert.equal(kategori.length,1);const k=kategori[0];assert.equal(k.kelas,'X A');assert.equal(k.periode,'September 2026');
+ const row=n=>k.rows.find(r=>r.nisn===s[n]);
+ assert.deepEqual({...row(0).izin},{MADRASAH:3});assert.deepEqual({...row(1).sakit},{KONTROL:1});
+ assert.deepEqual({...row(3).izin},{PERSONAL:2});assert.deepEqual({...row(4).sakit},{LAINNYA:1});
+ assert.equal(k.lainnya.izin,false);assert.equal(k.lainnya.sakit,true);
+ // Jumlah per kategori selalu sama dengan kolom I/S di daftar hadir.
+ for(const r of reports[0].rows){const kr=k.rows.find(x=>x.nisn===r.nisn);const sum=o=>Object.values(o).reduce((a,b)=>a+b,0);assert.equal(sum(kr.izin),r.counts.I);assert.equal(sum(kr.sakit),r.counts.S);}
+ // Rentang bulan beruntun & tidak beruntun.
+ const multi=fixture();multi.sessions.push(...['2026-07-01','2026-08-03','2026-10-01'].map(t=>({...multi.sessions[0],sesi_id:'rekap-X A-'+t,tanggal:t})));
+ assert.equal(buildAbsensiReportData(multi,options).kategori[0].periode,'Juli 2026 - Oktober 2026');
+ const gap=fixture();gap.sessions.push({...gap.sessions[0],sesi_id:'rekap-X A-2026-07-01',tanggal:'2026-07-01'});
+ assert.equal(buildAbsensiReportData(gap,options).kategori[0].periode,'Juli 2026, September 2026');
+});
+test('category recap page appears only when requested, before the absence appendix',async()=>{
+ const pdfjs=require('pdfjs-dist/legacy/build/pdf.js');
+ const read=async doc=>{const pdf=await pdfjs.getDocument({data:new Uint8Array(doc.output('arraybuffer')),standardFontDataUrl:path.join(path.dirname(require.resolve('pdfjs-dist/package.json')),'standard_fonts')+path.sep}).promise;
+  const pages=[];for(let i=1;i<=pdf.numPages;i++){const c=await (await pdf.getPage(i)).getTextContent();pages.push(c.items.map(x=>x.str).join(' '));}await pdf.destroy();return pages;};
+ const plain=await read(createAbsensiPdf(fixture(),options));assert(!plain.join(' ').includes('REKAP KATEGORI IZIN DAN SAKIT'));
+ const doc=createAbsensiPdf(fixture(),{...options,rekapKategori:true});fs.writeFileSync(path.join(os.tmpdir(),'acca-absensi-rekap-kategori-a4.pdf'),new Uint8Array(doc.output('arraybuffer')));const pages=await read(doc);
+ const at=pages.findIndex(p=>p.includes('REKAP KATEGORI IZIN DAN SAKIT'));const appendix=pages.findIndex(p=>p.includes('KETERANGAN KETIDAKHADIRAN'));
+ assert(at>0);assert(appendix>at);assert.equal(pages.length,plain.length+1);
+ for(const label of ['Personal','Madrasah','Ringan','Sedang','Kontrol','Berat','Tanpa kategori','Jumlah kelas','September 2026'])assert(pages[at].includes(label),label);
+});
+test('wali kelas simple export requests the category recap page; regular export does not',async()=>{
+ const file='apps/web/app/absensi/components/ExportModal.tsx';
+ const source=fs.readFileSync(file,'utf8').replace('const generateWorksheet =','module.exports.performExportRequest = performExportRequest; return null; const generateWorksheet =');
+ for(const simpleMode of [true,false]){
+  let received;
+  const module=load(file,{
+   react:{useState:v=>[v,()=>{}],useEffect:()=>{}},sweetalert2:{fire:()=>{}},
+   '@/components/ui/Modal':{},'@/components/ui/Button':{},'@/components/ui/InlineSelect':{},'@/components/ui/MultiSelectDropdown':{},
+   '@/lib/absensi-pdf':{createAbsensiPdf:(payload,opts)=>{received=opts;return{save:()=>{}};}},'@/lib/timezone':{getTimezone:async()=>'Asia/Makassar'},
+  },{fetch:async()=>({ok:true,json:async()=>({ok:true,data:fixture().sessions,holidays:[],ketidakhadiran:[]})})},source);
+  module.default({isOpen:true,onClose:()=>{},userRole:'WALI',simpleMode});
+  await module.performExportRequest({year:'2026/2027',kelas:'X A',mode:'ADMIN',months:[9]});
+  assert.equal(received.rekapKategori,simpleMode);
+ }
+});
+
 test('subject names come from final sessions in each class and month without duplicates or recap labels',()=>{
  const payload=fixture();const base={...payload.sessions[0],sesi_id:'lesson',status_sesi:'FINAL',mapel:' Matematika '};
  payload.sessions=[base,{...base,sesi_id:'lesson2',mapel:'Matematika'},{...base,sesi_id:'lesson3',mapel:'Informatika'},

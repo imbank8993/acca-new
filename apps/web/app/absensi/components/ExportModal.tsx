@@ -327,6 +327,8 @@ export default function ExportModal({
                 tahunAjaran: body.year, timezone: await getTimezone(), mode: body.mode,
                 namaGuru: body.mode === 'GURU' ? namaGuru : undefined,
                 nip: body.mode === 'GURU' ? nip : undefined,
+                // Ekspor dari tab Absensi wali kelas: tambah halaman rekap kategori Izin/Sakit
+                rekapKategori: simpleMode,
             });
             const classes = Array.from(new Set(finalSessions.map((s: any) => s.kelas)));
             const className = (classes.length === 1 ? String(classes[0]) : 'Semua_Kelas').replace(/[^\w-]+/g, '_');
