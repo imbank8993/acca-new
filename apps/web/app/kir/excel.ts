@@ -449,7 +449,11 @@ function gayaHeader(ws: XLSX.WorkSheet, kolom: number) {
   }
 }
 
-export function unduhRekap(rows: Penilaian[], daftarPendekatan: KirPendekatanInfo[] = KIR_PENDEKATAN_BAWAAN) {
+export function unduhRekap(
+  rows: Penilaian[],
+  daftarPendekatan: KirPendekatanInfo[] = KIR_PENDEKATAN_BAWAAN,
+  rataKarya?: (r: Penilaian) => { rata: number; jumlah: number; kategori: string | null } | null
+) {
   const data = rows.map((r, i) => ({
     No: i + 1,
     Siswa: r.anggota.map((a) => a.nama).join(', '),
@@ -466,6 +470,12 @@ export function unduhRekap(rows: Penilaian[], daftarPendekatan: KirPendekatanInf
     Nilai: r.nilai_akhir == null ? '' : Number(r.nilai_akhir),
     Kategori: r.kategori ?? '',
     Status: r.status,
+    ...(rataKarya
+      ? (() => {
+          const g = rataKarya(r);
+          return { 'Jumlah penguji': g?.jumlah ?? '', 'Rata-rata penguji': g?.rata ?? '', 'Kategori rata-rata': g?.kategori ?? '' };
+        })()
+      : {}),
   }));
   const ws = XLSX.utils.json_to_sheet(data);
   const kolom = Object.keys(data[0] || { No: '' });

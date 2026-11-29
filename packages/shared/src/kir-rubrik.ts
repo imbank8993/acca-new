@@ -412,3 +412,65 @@ export function kirHitung(
     keputusan: kat?.keputusan ?? null,
   };
 }
+
+/* ======================== RATA-RATA BEBERAPA PENGUJI ======================= */
+
+/** Bagian penilaian yang dibutuhkan untuk menggabungkan nilai antarpenguji. */
+export interface KirPenilaianRingkas {
+  id: string;
+  status: string;
+  tahun_ajaran: string | null;
+  anggota: { nisn: string }[];
+  nilai_akhir: string | number | null;
+  penilai_id: string;
+  penilai_nama: string;
+  rubrik?: { jenis_id: string } | null;
+}
+
+export interface KirRataPenguji {
+  kunci: string;
+  /** Rata-rata nilai akhir, dibulatkan 2 desimal. */
+  rata: number;
+  /** Banyak penguji berbeda yang penilaiannya ikut dirata-rata. */
+  jumlah: number;
+  penguji: string[];
+  ids: string[];
+}
+
+/**
+ * Karya yang sama = jenis penilaian, tahun ajaran, dan susunan siswa yang sama.
+ * Judul sengaja tidak dipakai agar beda ketik antarpenguji tidak memecah karya.
+ */
+export function kirKunciKarya(r: KirPenilaianRingkas) {
+  const nisn = (r.anggota || []).map((a) => String(a?.nisn ?? '')).sort().join(',');
+  return [r.rubrik?.jenis_id ?? '', r.tahun_ajaran ?? '', nisn].join('|');
+}
+
+/**
+ * Rata-rata nilai akhir per karya dari semua penguji. Hanya penilaian Selesai
+ * yang dihitung; bila satu penguji punya lebih dari satu penilaian untuk karya
+ * yang sama, nilainya dirata-rata dulu agar bobot tiap penguji sama.
+ */
+export function kirRataPenguji(rows: KirPenilaianRingkas[]): Map<string, KirRataPenguji> {
+  const grup = new Map<string, Map<string, { nama: string; nilai: number[]; ids: string[] }>>();
+  for (const r of rows) {
+    if (r.status !== 'Selesai' || r.nilai_akhir == null || r.nilai_akhir === '') continue;
+    const nilai = Number(r.nilai_akhir);
+    if (!Number.isFinite(nilai)) continue;
+    const kunci = kirKunciKarya(r);
+    const perPenguji = grup.get(kunci) ?? new Map();
+    const p = perPenguji.get(r.penilai_id) ?? { nama: r.penilai_nama, nilai: [], ids: [] };
+    p.nilai.push(nilai);
+    p.ids.push(r.id);
+    perPenguji.set(r.penilai_id, p);
+    grup.set(kunci, perPenguji);
+  }
+  const hasil = new Map<string, KirRataPenguji>();
+  for (const [kunci, perPenguji] of grup) {
+    const daftar = [...perPenguji.values()];
+    const rataPenguji = daftar.map((p) => p.nilai.reduce((a, b) => a + b, 0) / p.nilai.length);
+    const rata = Math.round((rataPenguji.reduce((a, b) => a + b, 0) / rataPenguji.length) * 100) / 100;
+    hasil.set(kunci, { kunci, rata, jumlah: daftar.length, penguji: daftar.map((p) => p.nama), ids: daftar.flatMap((p) => p.ids) });
+  }
+  return hasil;
+}

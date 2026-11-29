@@ -41,8 +41,8 @@
 .kir-alert > button { background: none; border: 0; font-size: 1.2rem; cursor: pointer; color: inherit; }
 
 /* ------------------------------- Tabel daftar ------------------------------ */
-.kir-table-wrap { overflow-x: auto; }
-.kir-table { width: 100%; border-collapse: collapse; }
+.kir-table-wrap { overflow: hidden; }
+.kir-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .kir-table th {
   text-align: left; padding: 11px 14px; font-size: 0.75rem; font-weight: 600;
   color: var(--n-muted, #64748b); border-bottom: 1px solid var(--n-border, #e2e8f0); white-space: nowrap;
@@ -52,10 +52,12 @@
 .kir-table tbody tr:hover td { background: rgba(48, 131, 255, 0.03); }
 .kir-table th.kir-num, .kir-table td.kir-num { text-align: right; }
 .kir-table th:first-child.kir-num, .kir-table td:first-child.kir-num { width: 48px; }
-.kir-aksi { width: 124px; text-align: center !important; }
-.kir-siswa-sel { min-width: 180px; }
+.kir-aksi { width: 150px; text-align: center !important; }
+.kir-kol-siswa { width: 28%; }
+.kir-kol-nilai { width: 150px; }
+.kir-siswa-sel { overflow-wrap: anywhere; }
 .kir-siswa-sel > div + div { margin-top: 2px; }
-.kir-judul { max-width: 420px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.kir-judul { overflow-wrap: anywhere; line-height: 1.45; }
 .kir-badge { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 0.75rem; font-weight: 600; white-space: nowrap; }
 .kir-badge.done { background: #dcfce7; color: #166534; }
 .kir-badge.draft { background: #f1f5f9; color: #475569; }
@@ -133,7 +135,10 @@
 .kir-keterangan-skor { width: 48px; text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; }
 
 /* Indikator */
-.kir-ind { border-top: 1px solid var(--n-border, #f1f5f9); padding-top: 12px; margin-top: 12px; }
+/* Satu aspek = judul + kumpulan card indikator berjarak tipis */
+.kir-aspek { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.kir-aspek > .kir-section-head { padding: 4px 4px 2px; }
+.kir-ind { padding: 14px 16px; min-width: 0; }
 .kir-ind-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
 .kir-levels { display: flex; flex-direction: column; gap: 4px; }
 .kir-level {
@@ -305,3 +310,12 @@
   .kir-ed-kat-row { grid-template-columns: 80px minmax(0, 1fr) 32px; }
   .kir-ed-kat-row input:nth-child(3) { grid-column: 1 / 3; }
 }
+
+/* Rata-rata nilai karya yang dinilai beberapa penguji */
+.kir-rata {
+  margin-top: 4px;
+  font-size: 0.75rem;
+  white-space: normal;
+  color: #2563eb;
+}
+.kir-table td.kir-num .kir-badge { margin-top: 4px; }

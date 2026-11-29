@@ -143,7 +143,7 @@ export class KirService {
       data: rows.map(({ rubrik, ...j }) => {
         const aktif = rubrik[0];
         const jumlahItem = aktif ? kirDaftarIndikator(aktif.data as unknown as RubrikData).length : 0;
-        return { ...j, rubrik_aktif: aktif ? { id: aktif.id, versi: aktif.versi } : null, jumlah_item: jumlahItem, siap: jumlahItem > 0 };
+        return { ...j, rubrik_aktif: aktif ? { id: aktif.id, versi: aktif.versi, kategori: (aktif.data as unknown as RubrikData).kategori ?? [] } : null, jumlah_item: jumlahItem, siap: jumlahItem > 0 };
       }),
     };
   }

@@ -683,3 +683,24 @@ test('per-user migration runs once: existing assessors keep access, GURU loses t
     await db.close();
   }
 });
+
+test('rata-rata beberapa penguji per karya', () => {
+  const dasar = { status: 'Selesai', tahun_ajaran: '2026/2027', rubrik: { jenis_id: 'J1' } };
+  const rows = [
+    { ...dasar, id: 'a', anggota: [{ nisn: '2' }, { nisn: '1' }], nilai_akhir: '80', penilai_id: 'P1', penilai_nama: 'Andi' },
+    { ...dasar, id: 'b', anggota: [{ nisn: '1' }, { nisn: '2' }], nilai_akhir: 91, penilai_id: 'P2', penilai_nama: 'Budi' },
+    { ...dasar, id: 'c', anggota: [{ nisn: '1' }, { nisn: '2' }], nilai_akhir: 50, penilai_id: 'P3', penilai_nama: 'Cici', status: 'Draf' },
+    { ...dasar, id: 'd', anggota: [{ nisn: '3' }], nilai_akhir: 70, penilai_id: 'P1', penilai_nama: 'Andi' },
+    { ...dasar, id: 'e', anggota: [{ nisn: '1' }, { nisn: '2' }], nilai_akhir: 70, penilai_id: 'P1', penilai_nama: 'Andi', rubrik: { jenis_id: 'J2' } },
+  ];
+  const hasil = shared.kirRataPenguji(rows);
+  const g = hasil.get(shared.kirKunciKarya(rows[0]));
+  assert.equal(g.rata, 85.5);
+  assert.equal(g.jumlah, 2);
+  assert.deepEqual(g.penguji, ['Andi', 'Budi']);
+  assert.equal(hasil.get(shared.kirKunciKarya(rows[3])).jumlah, 1);
+  assert.equal(hasil.get(shared.kirKunciKarya(rows[4])).jumlah, 1);
+  // Dua penilaian dari penguji yang sama dirata-rata dulu: (80+60)/2=70, lalu (70+91)/2.
+  const dobel = shared.kirRataPenguji([...rows.slice(0, 2), { ...rows[0], id: 'f', nilai_akhir: 60 }]);
+  assert.equal(dobel.get(shared.kirKunciKarya(rows[0])).rata, 80.5);
+});

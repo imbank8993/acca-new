@@ -1,10 +1,10 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { Modal, ModalBody, ModalFooter, ModalDetailGrid, ModalDetailField } from '@/components/ui/Modal';
 import Button from '@/components/ui/Button';
 import { ActionButton } from '@/components/ui/ActionButtons';
-import { kirMaksAspek } from '@acca/shared';
+import { kirKategori, kirKunciKarya, kirMaksAspek, kirRataPenguji } from '@acca/shared';
 import { cetakPenilaian } from '@/app/kir/print';
 import type { Penilaian } from '@/app/kir/view';
 import type { KirPendekatanInfo, RubrikVersi } from '@/app/kir/rubrik';
@@ -42,7 +42,23 @@ export default function KirCard({ nisn, tahunAjaran }: { nisn: string; tahunAjar
     };
   }, [nisn]);
 
-  const tampil = rows.filter((r) => !tahunAjaran || !r.tahun_ajaran || r.tahun_ajaran === tahunAjaran);
+  // Penilaian karya yang sama dari beberapa penguji dikelompokkan; urutan
+  // kelompok mengikuti penilaian terbarunya.
+  const { tampil, kelompok } = useMemo(() => {
+    const tampil = rows.filter((r) => !tahunAjaran || !r.tahun_ajaran || r.tahun_ajaran === tahunAjaran);
+    const rata = kirRataPenguji(tampil);
+    const urut = new Map<string, KirRow[]>();
+    for (const r of tampil) {
+      const k = kirKunciKarya(r);
+      urut.set(k, [...(urut.get(k) ?? []), r]);
+    }
+    const kelompok = [...urut].map(([kunci, isi]) => {
+      const g = rata.get(kunci);
+      const gabungan = g && g.jumlah > 1 ? g : null;
+      return { kunci, isi, gabungan, kategori: gabungan ? kirKategori(isi[0].rubrik.data, gabungan.rata)?.label ?? null : null };
+    });
+    return { tampil, kelompok };
+  }, [rows, tahunAjaran]);
   if (!tampil.length) return null;
 
   return (
@@ -70,7 +86,9 @@ export default function KirCard({ nisn, tahunAjaran }: { nisn: string; tahunAjar
               </tr>
             </thead>
             <tbody>
-              {tampil.map((r) => (
+              {kelompok.map(({ kunci, isi, gabungan, kategori }) => (
+                <Fragment key={kunci}>
+                  {isi.map((r) => (
                 <tr key={r.id} className="nilai-page__tr">
                   <td className="nilai-page__td nilai-page__td--sumatif">{r.judul}</td>
                   <td className="nilai-page__td">{r.rubrik.jenis.nama}</td>
@@ -84,13 +102,28 @@ export default function KirCard({ nisn, tahunAjaran }: { nisn: string; tahunAjar
                     <ActionButton action="view" tooltip="Rincian" onClick={() => setDetail(r)} />
                   </td>
                 </tr>
+                  ))}
+                  {gabungan && (
+                    <tr className="nilai-page__tr">
+                      <td className="nilai-page__td nilai-page__td--sumatif" colSpan={3} style={{ fontWeight: 600 }}>
+                        Nilai akhir (rata-rata {gabungan.jumlah} penguji){kategori ? ` · ${kategori}` : ''}
+                      </td>
+                      <td className="nilai-page__td nilai-page__td--right">
+                        <span className="nilai-page__nilai-badge">{nilaiText(gabungan.rata)}</span>
+                      </td>
+                      <td className="nilai-page__td" />
+                    </tr>
+                  )}
+                </Fragment>
               ))}
             </tbody>
           </table>
         </div>
 
         <div className="nilai-page__mobile-cards" style={{ gap: '10px' }}>
-          {tampil.map((r) => (
+          {kelompok.map(({ kunci, isi, gabungan, kategori }) => (
+            <Fragment key={kunci}>
+          {isi.map((r) => (
             <button key={r.id} type="button" className="nilai-page__mobile-card" style={{ textAlign: 'left', width: '100%' }} onClick={() => setDetail(r)}>
               <div className="nilai-page__mobile-card-header">
                 <span className="nilai-page__jenis-badge">{r.rubrik.jenis.nama}</span>
@@ -99,6 +132,19 @@ export default function KirCard({ nisn, tahunAjaran }: { nisn: string; tahunAjar
               <div className="nilai-page__mobile-card-topic" style={{ margin: 0 }}>{r.judul}</div>
               <div className="nilai-page__mobile-card-meta" style={{ marginTop: 4 }}>{r.penilai_nama}, {tanggal(r.tanggal_penilaian)}</div>
             </button>
+          ))}
+          {gabungan && (
+            <div className="nilai-page__mobile-card">
+              <div className="nilai-page__mobile-card-header">
+                <span className="nilai-page__jenis-badge">Rata-rata {gabungan.jumlah} penguji</span>
+                <span className="nilai-page__nilai-badge">{nilaiText(gabungan.rata)}</span>
+              </div>
+              <div className="nilai-page__mobile-card-meta" style={{ marginTop: 4 }}>
+                {gabungan.penguji.join(', ')}{kategori ? ` · ${kategori}` : ''}
+              </div>
+            </div>
+          )}
+            </Fragment>
           ))}
         </div>
       </div>

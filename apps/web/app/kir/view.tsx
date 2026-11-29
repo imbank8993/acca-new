@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/Button';
 import { FilterToolbar, FilterSearch, FilterSelect, FilterActions } from '@/components/ui/FilterToolbar';
 import { Spinner } from '@/components/ui/Spinner';
 import { Tab, type TabItem } from '@/components/ui/Tab';
-import { ModalField } from '@/components/ui/Modal';
+import { Modal, ModalBody, ModalFooter, ModalDetailGrid, ModalDetailField, ModalField } from '@/components/ui/Modal';
 import DetailHeader from '@/components/ui/DetailHeader';
 import MultiSelectDropdown from '@/components/ui/MultiSelectDropdown';
 import DatePicker from '@/components/ui/DatePicker';
@@ -38,6 +38,7 @@ import RubrikEditor from './rubrik-editor';
 import PengujiTab from './penguji';
 import ImporModal from './impor';
 import { unduhRekap } from './excel';
+import { kirKategori, kirKunciKarya, kirRataPenguji, type KirKategori, type RubrikData } from '@acca/shared';
 import { errorMessage, kirApi } from './api';
 import './kir.css';
 
@@ -48,7 +49,8 @@ export type Jenis = {
   nama: string;
   aktif: boolean;
   urutan: number;
-  rubrik_aktif: { id: string; versi: number } | null;
+  /** `kategori` = rentang kategori nilai rubrik aktif (untuk kategori rata-rata). */
+  rubrik_aktif: { id: string; versi: number; kategori?: KirKategori[] } | null;
   jumlah_item?: number;
   /** Rubrik aktif sudah punya item penilaian. */
   siap?: boolean;
@@ -179,6 +181,32 @@ export default function KirView({ user }: { user: { roles?: string[]; role?: str
     () => [...new Set(rows.flatMap((r) => r.kelas.split(', ')))].filter(Boolean).sort(urutKelas),
     [rows]
   );
+
+  // Rata-rata nilai karya yang dinilai lebih dari satu penguji. Penguji biasa
+  // hanya menerima penilaiannya sendiri, jadi praktis hanya muncul bagi admin.
+  const rataKarya = useMemo(() => {
+    const rata = kirRataPenguji(rows);
+    return (r: Penilaian) => {
+      const g = rata.get(kirKunciKarya(r));
+      if (!g || g.jumlah < 2) return null;
+      const kategori = jenis.find((j) => j.id === r.rubrik?.jenis_id)?.rubrik_aktif?.kategori;
+      return { ...g, kategori: kategori?.length ? kirKategori({ kategori } as RubrikData, g.rata)?.label ?? null : null };
+    };
+  }, [rows, jenis]);
+
+  /** Isi detail penilaian (modal desktop & sheet mobile); penguji & tanggal hanya tampil di sini. */
+  const detailPenilaian = (r: Penilaian): [string, React.ReactNode][] => {
+    const g = rataKarya(r);
+    return [
+      ['Judul', r.judul],
+      ...(banyakJenis ? [['Jenis', r.rubrik?.jenis.nama ?? '-'] as [string, React.ReactNode]] : []),
+      ['Tanggal', tanggalText(r.tanggal_penilaian)],
+      ['Penguji', r.penilai_nama],
+      ['Nilai', `${nilaiText(r.nilai_akhir)}${r.kategori ? ` (${r.kategori})` : ''}`],
+      ['Status', r.status],
+      ...(g ? [[`Rata-rata ${g.jumlah} penguji`, `${nilaiText(g.rata)}${g.kategori ? ` (${g.kategori})` : ''} · ${g.penguji.join(', ')}`] as [string, React.ReactNode]] : []),
+    ];
+  };
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -353,7 +381,7 @@ export default function KirView({ user }: { user: { roles?: string[]; role?: str
             <FilterSearch label="Pencarian" value={search} onChange={setSearch} placeholder="Cari nama atau judul" grow={1} />
             <FilterActions>
               <Button variant="outline" icon="import" onClick={() => setImporBuka(true)} disabled={!jenisAktif.length}>Import</Button>
-              <Button variant="outline" icon="export" onClick={() => unduhRekap(filtered, pendekatan)} disabled={!filtered.length}>Export</Button>
+              <Button variant="outline" icon="export" onClick={() => unduhRekap(filtered, pendekatan, rataKarya)} disabled={!filtered.length}>Export</Button>
             </FilterActions>
           </FilterToolbar>
 
@@ -380,13 +408,9 @@ export default function KirView({ user }: { user: { roles?: string[]; role?: str
                   <thead>
                     <tr>
                       <th className="kir-num">No</th>
-                      <th>Siswa</th>
+                      <th className="kir-kol-siswa">Siswa</th>
                       <th>Judul</th>
-                      {banyakJenis && <th>Jenis</th>}
-                      <th>Tanggal</th>
-                      {isAdmin && <th>Penguji</th>}
-                      <th className="kir-num">Nilai</th>
-                      <th>Status</th>
+                      <th className="kir-num kir-kol-nilai">Nilai</th>
                       <th className="kir-aksi">Aksi</th>
                     </tr>
                   </thead>
@@ -402,20 +426,18 @@ export default function KirView({ user }: { user: { roles?: string[]; role?: str
                             </div>
                           ))}
                         </td>
-                        <td><div className="kir-judul" title={r.judul}>{r.judul}</div></td>
-                        {banyakJenis && <td className="kir-nowrap">{r.rubrik?.jenis.nama ?? '-'}</td>}
-                        <td className="kir-nowrap">{tanggalText(r.tanggal_penilaian)}</td>
-                        {isAdmin && <td>{r.penilai_nama}</td>}
+                        <td><div className="kir-judul">{r.judul}</div></td>
                         <td className="kir-num">
                           <span className="kir-strong">{nilaiText(r.nilai_akhir)}</span>
                           {r.kategori && <div className="kir-muted kir-small">{r.kategori}</div>}
+                          {r.status !== 'Selesai' && <div><span className="kir-badge draft">{r.status}</span></div>}
+                          <RataKarya g={rataKarya(r)} />
                         </td>
-                        <td><span className={`kir-badge ${r.status === 'Selesai' ? 'done' : 'draft'}`}>{r.status}</span></td>
                         <td>
                           <ActionGroup align="center">
+                            <ActionButton action="view" tooltip="Detail" onClick={() => setSheet(r)} />
                             <ActionButton action="edit" tooltip="Ubah" onClick={() => openForm(r)} />
                             <ActionButton action="print" tooltip="Cetak" onClick={() => print(r)} />
-                            <ActionButton action="delete" tooltip="Hapus" onClick={() => remove(r)} />
                           </ActionGroup>
                         </td>
                       </tr>
@@ -439,7 +461,7 @@ export default function KirView({ user }: { user: { roles?: string[]; role?: str
         </>
       )}
 
-      {sheet && (
+      {sheet && isMobile && (
         <MobileSheet
           title={sheet.anggota.map((a) => a.nama).join(', ')}
           subtitle={sheet.kelas}
@@ -451,15 +473,42 @@ export default function KirView({ user }: { user: { roles?: string[]; role?: str
             </>
           }
         >
-          <MobileKV label="Judul">{sheet.judul}</MobileKV>
-          {banyakJenis && <MobileKV label="Jenis">{sheet.rubrik?.jenis.nama ?? '-'}</MobileKV>}
-          <MobileKV label="Tanggal">{tanggalText(sheet.tanggal_penilaian)}</MobileKV>
-          <MobileKV label="Nilai">{nilaiText(sheet.nilai_akhir)}{sheet.kategori ? ` (${sheet.kategori})` : ''}</MobileKV>
-          <MobileKV label="Status">{sheet.status}</MobileKV>
-          {isAdmin && <MobileKV label="Penguji">{sheet.penilai_nama}</MobileKV>}
+          {detailPenilaian(sheet).map(([label, isi]) => (
+            <MobileKV key={label} label={label}>{isi}</MobileKV>
+          ))}
           <button type="button" className="kir-sheet-hapus" onClick={() => remove(sheet)}>Hapus penilaian</button>
         </MobileSheet>
       )}
+
+      {sheet && !isMobile && (
+        <Modal open onClose={() => setSheet(null)} size="lg" title="Detail Penilaian" subtitle={sheet.rubrik?.jenis.nama} icon="journal-richtext">
+          <ModalBody>
+            <ModalDetailGrid>
+              <ModalDetailField label="Siswa" full>
+                {sheet.anggota.map((a) => `${a.nama}${a.kelas ? ` (${a.kelas})` : ''}`).join(', ')}
+              </ModalDetailField>
+              {detailPenilaian(sheet).map(([label, isi]) => (
+                <ModalDetailField key={label} label={label} full={label === 'Judul'}>{isi}</ModalDetailField>
+              ))}
+            </ModalDetailGrid>
+          </ModalBody>
+          <ModalFooter>
+            <Button variant="danger" icon="delete" onClick={() => remove(sheet)}>Hapus</Button>
+            <Button variant="outline" icon="print" onClick={() => print(sheet)}>Cetak</Button>
+            <Button variant="primary" icon="edit" onClick={() => openForm(sheet)}>Ubah</Button>
+          </ModalFooter>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+function RataKarya({ g }: { g: { rata: number; jumlah: number; penguji: string[]; kategori: string | null } | null }) {
+  if (!g) return null;
+  return (
+    <div className="kir-rata" title={`Rata-rata dari ${g.penguji.join(', ')}`}>
+      Rata-rata {g.jumlah} penguji: <span className="kir-strong">{nilaiText(g.rata)}</span>
+      {g.kategori && <> · {g.kategori}</>}
     </div>
   );
 }
@@ -745,7 +794,7 @@ function KirForm({
         {data.aspek.map((aspek, ai) => {
           const milik = daftar.filter((d) => d.aspekIndex === ai);
           return (
-            <section key={`${aspek.kode}-${ai}`} className="kir-card kir-section">
+            <section key={`${aspek.kode}-${ai}`} className="kir-aspek">
               <div className="kir-section-head">
                 <h2 className="kir-h2">{aspek.kode}. {aspek.nama}</h2>
                 <span className="kir-muted kir-num">{hasil.sementara[aspek.kode] ?? 0}/{kirMaksAspek(data, ai)}</span>
@@ -867,7 +916,7 @@ function IndikatorRow({
   const bobot = kirBobot(ind);
 
   return (
-    <div className="kir-ind">
+    <div className="kir-card kir-ind">
       <div className="kir-ind-head">
         <h3 className="kir-h3">{no}. {ind.nama}</h3>
         {bobot > 1 && <span className="kir-muted kir-small">Bobot {bobot}</span>}
