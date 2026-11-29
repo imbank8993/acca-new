@@ -17,7 +17,7 @@
     {
       "name": "akademik-dev",
       "runtimeExecutable": "cmd",
-      "runtimeArgs": ["/c", "cd /d C:\\Users\\imran\\.gemini\\antigravity\\scratch\\akademik-app && npm run dev -- -p 3005"],
+      "runtimeArgs": ["/c", "npm", "--prefix", "D:\\[1] ACCA Project\\akademik-app", "run", "dev", "--", "-p", "3005"],
       "port": 3005
     }
   ]
