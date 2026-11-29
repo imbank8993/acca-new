@@ -905,37 +905,37 @@ export default function FeatureAccessTab({ onDirtyChange }: { onDirtyChange?: (d
         const filteredRoleOptions = roleOptions.filter(opt => !(m.peranBawaan || []).includes(String(opt.value).toUpperCase()));
         const sumberJudul = r.sourceKey ? MODUL.find(x => x.settingKey === r.sourceKey)?.judul || r.sourceKey : '';
         return (
-            <div className="fa-detail">
-                {r.gagal && <p role="alert" className="fa-alert">Konfigurasi fitur ini belum berhasil dimuat. Gunakan Coba lagi sebelum mengubah izin.</p>}
-                {r.cfg.legacyPending && <p className="fa-alert fa-alert--warn">Penunjukan lama turut dimuat. Simpan fitur ini untuk menyelaraskannya dengan izin server.</p>}
+            <div className="fx-detail">
+                {r.gagal && <p role="alert" className="fx-alert">Konfigurasi fitur ini belum berhasil dimuat. Gunakan Coba lagi sebelum mengubah izin.</p>}
+                {r.cfg.legacyPending && <p className="fx-alert fx-alert--warn">Penunjukan lama turut dimuat. Simpan fitur ini untuk menyelaraskannya dengan izin server.</p>}
 
-                <section className="fa-sec">
-                    <h4 className="fa-secTitle"><i className="bi bi-lock"></i> Bawaan sistem — selalu boleh</h4>
-                    <div className="fa-chips">
-                        {['ADMIN', ...(m.peranBawaan || [])].map(x => <span key={x} className="fa-chip fa-chip--lock">{formatRoleDisplay(x)}</span>)}
+                <section className="fx-sec">
+                    <h4 className="fx-secTitle"><i className="bi bi-lock"></i> Bawaan sistem — selalu boleh</h4>
+                    <div className="fx-chips">
+                        {['ADMIN', ...(m.peranBawaan || [])].map(x => <span key={x} className="fx-chip fx-chip--lock">{formatRoleDisplay(x)}</span>)}
                     </div>
                 </section>
 
                 {r.sourceKey && (
-                    <section className="fa-sec">
-                        <h4 className="fa-secTitle"><i className="bi bi-arrow-return-right"></i> Diwarisi dari &ldquo;{sumberJudul}&rdquo;</h4>
-                        <div className="fa-chips">
+                    <section className="fx-sec">
+                        <h4 className="fx-secTitle"><i className="bi bi-arrow-return-right"></i> Diwarisi dari &ldquo;{sumberJudul}&rdquo;</h4>
+                        <div className="fx-chips">
                             {r.warisanRole.length + r.warisanUser.length === 0
-                                ? <span className="fa-muted">Belum ada penunjukan.</span>
+                                ? <span className="fx-muted">Belum ada penunjukan.</span>
                                 : <>
-                                    {r.warisanRole.map(x => <span key={`r-${x}`} className="fa-chip fa-chip--lock">{formatRoleDisplay(x)}</span>)}
-                                    {r.warisanUser.map((x, i) => <span key={`u-${i}`} className="fa-chip fa-chip--lock"><i className="bi bi-person"></i>{x}</span>)}
+                                    {r.warisanRole.map(x => <span key={`r-${x}`} className="fx-chip fx-chip--lock">{formatRoleDisplay(x)}</span>)}
+                                    {r.warisanUser.map((x, i) => <span key={`u-${i}`} className="fx-chip fx-chip--lock"><i className="bi bi-person"></i>{x}</span>)}
                                 </>}
                         </div>
                     </section>
                 )}
 
-                <section className="fa-sec">
-                    <h4 className="fa-secTitle"><i className="bi bi-people"></i> Role tambahan</h4>
+                <section className="fx-sec">
+                    <h4 className="fx-secTitle"><i className="bi bi-people"></i> Role tambahan</h4>
                     {r.roleTerpilih.length > 0 && (
-                        <div className="fa-chips">
+                        <div className="fx-chips">
                             {r.roleTerpilih.map(x => (
-                                <span key={x} className="fa-chip fa-chip--on">
+                                <span key={x} className="fx-chip fx-chip--on">
                                     {formatRoleDisplay(x)}
                                     <button type="button" aria-label={`Hapus role ${formatRoleDisplay(x)}`} disabled={kunci} onClick={() => ubahRole(m, r.roleTerpilih.filter(y => y !== x))}><i className="bi bi-x"></i></button>
                                 </span>
@@ -945,12 +945,12 @@ export default function FeatureAccessTab({ onDirtyChange }: { onDirtyChange?: (d
                     <SearchableSelect options={filteredRoleOptions} value={r.roleTerpilih} onChange={v => ubahRole(m, v)} placeholder="Tambah role…" itemLabel="role" multiple showQuickActions={false} disabled={kunci} />
                 </section>
 
-                <section className="fa-sec">
-                    <h4 className="fa-secTitle"><i className="bi bi-person"></i> Pengguna khusus</h4>
+                <section className="fx-sec">
+                    <h4 className="fx-secTitle"><i className="bi bi-person"></i> Pengguna khusus</h4>
                     {r.userTerpilih.length > 0 && (
-                        <div className="fa-chips">
+                        <div className="fx-chips">
                             {r.userTerpilih.map(u => (
-                                <span key={u.id} className="fa-chip fa-chip--on" title={u.nip || u.username || ''}>
+                                <span key={u.id} className="fx-chip fx-chip--on" title={u.nip || u.username || ''}>
                                     {u.nama}
                                     <button type="button" aria-label={`Hapus ${u.nama}`} disabled={kunci} onClick={() => ubahUser(m.settingKey, r.userTerpilih.filter(y => y.id !== u.id).map(y => String(y.id)))}><i className="bi bi-x"></i></button>
                                 </span>
@@ -961,12 +961,12 @@ export default function FeatureAccessTab({ onDirtyChange }: { onDirtyChange?: (d
                 </section>
 
                 {m.isCapability && (
-                    <section className="fa-sec">
-                        <h4 className="fa-secTitle fa-secTitle--danger"><i className="bi bi-slash-circle"></i> Dikecualikan — mengalahkan izin role</h4>
+                    <section className="fx-sec">
+                        <h4 className="fx-secTitle fx-secTitle--danger"><i className="bi bi-slash-circle"></i> Dikecualikan — mengalahkan izin role</h4>
                         {r.dikecualikan.length > 0 && (
-                            <div className="fa-chips">
+                            <div className="fx-chips">
                                 {r.dikecualikan.map(u => (
-                                    <span key={u.id} className="fa-chip fa-chip--off">
+                                    <span key={u.id} className="fx-chip fx-chip--off">
                                         {u.nama}
                                         <button type="button" aria-label={`Hapus pengecualian ${u.nama}`} disabled={kunci} onClick={() => ubahUser(m.settingKey, r.dikecualikan.filter(y => y.id !== u.id).map(y => String(y.id)), true)}><i className="bi bi-x"></i></button>
                                     </span>
@@ -991,8 +991,8 @@ export default function FeatureAccessTab({ onDirtyChange }: { onDirtyChange?: (d
         const r = ringkas(m);
         return (
             <>
-                <span className="fa-saveText">{r.berubah ? 'Belum disimpan · ' : ''}{totalEfektif(m)}</span>
-                {r.berubah && <button type="button" className="fa-link" onClick={() => batalkan(m)} disabled={!!savingKey}>Batalkan</button>}
+                <span className="fx-saveText">{r.berubah ? 'Belum disimpan · ' : ''}{totalEfektif(m)}</span>
+                {r.berubah && <button type="button" className="fx-link" onClick={() => batalkan(m)} disabled={!!savingKey}>Batalkan</button>}
                 <Button variant="primary" icon="save" onClick={() => void simpan(m)} isLoading={savingKey === m.settingKey} disabled={!!savingKey || r.gagal || (!r.berubah && !r.cfg.legacyPending)}>
                     Simpan
                 </Button>
@@ -1004,18 +1004,18 @@ export default function FeatureAccessTab({ onDirtyChange }: { onDirtyChange?: (d
     const sheetModul = sheetKey ? MODUL.find(m => m.settingKey === sheetKey) : null;
 
     const daftar = (
-        <div className="fa-list">
+        <div className="fx-list">
             {groupedModuls.map(([grup, items]) => {
                 const isCollapsed = collapsedGroups.has(grup) && !search;
                 const dirtyInGroup = items.filter(m => ringkas(m).berubah).length;
                 return (
-                    <div className="fa-group" key={grup}>
-                        <button type="button" className="fa-groupHead" aria-expanded={!isCollapsed} onClick={() => toggleGroup(grup)}>
-                            <i className={`bi ${isCollapsed ? 'bi-chevron-right' : 'bi-chevron-down'} fa-chev`}></i>
-                            <i className={`bi ${GRUP_IKON[grup] || 'bi-folder-fill'} fa-groupIcon`}></i>
-                            <span className="fa-groupName">{grup}</span>
-                            {dirtyInGroup > 0 && <span className="fa-dot" title={`${dirtyInGroup} belum disimpan`}></span>}
-                            <span className="fa-count">{items.length}</span>
+                    <div className="fx-group" key={grup}>
+                        <button type="button" className="fx-groupHead" aria-expanded={!isCollapsed} onClick={() => toggleGroup(grup)}>
+                            <i className={`bi ${isCollapsed ? 'bi-chevron-right' : 'bi-chevron-down'} fx-chev`}></i>
+                            <i className={`bi ${GRUP_IKON[grup] || 'bi-folder-fill'} fx-groupIcon`}></i>
+                            <span className="fx-groupName">{grup}</span>
+                            {dirtyInGroup > 0 && <span className="fx-dot" title={`${dirtyInGroup} belum disimpan`}></span>}
+                            <span className="fx-count">{items.length}</span>
                         </button>
                         {!isCollapsed && items.map(m => {
                             const r = ringkas(m);
@@ -1024,15 +1024,15 @@ export default function FeatureAccessTab({ onDirtyChange }: { onDirtyChange?: (d
                                 <button
                                     key={m.settingKey}
                                     type="button"
-                                    className={`fa-item ${active ? 'isActive' : ''}`}
+                                    className={`fx-item ${active ? 'isActive' : ''}`}
                                     aria-current={active ? 'true' : undefined}
                                     onClick={() => (isMobile ? setSheetKey(m.settingKey) : setSelectedKey(m.settingKey))}
                                 >
-                                    <span className="fa-itemText">
-                                        <span className="fa-itemTitle">{m.judul}{r.berubah && <span className="fa-dot" title="Belum disimpan"></span>}</span>
-                                        <span className={`fa-itemMeta ${r.gagal ? 'isErr' : r.punyaTambahan ? 'isExtra' : ''}`}>{r.teks}</span>
+                                    <span className="fx-itemText">
+                                        <span className="fx-itemTitle">{m.judul}{r.berubah && <span className="fx-dot" title="Belum disimpan"></span>}</span>
+                                        <span className={`fx-itemMeta ${r.gagal ? 'isErr' : r.punyaTambahan ? 'isExtra' : ''}`}>{r.teks}</span>
                                     </span>
-                                    {isMobile && <i className="bi bi-chevron-right fa-chev"></i>}
+                                    {isMobile && <i className="bi bi-chevron-right fx-chev"></i>}
                                 </button>
                             );
                         })}
@@ -1040,16 +1040,16 @@ export default function FeatureAccessTab({ onDirtyChange }: { onDirtyChange?: (d
                 );
             })}
             {groupedModuls.length === 0 && (
-                <div className="fa-empty"><i className="bi bi-search"></i><p>Tidak ada fitur yang cocok.</p></div>
+                <div className="fx-empty"><i className="bi bi-search"></i><p>Tidak ada fitur yang cocok.</p></div>
             )}
         </div>
     );
 
     return (
-        <div className="fa-page">
-            {gagalMuat.size > 0 && <div role="alert" className="fa-alert">
+        <div className="fx-page">
+            {gagalMuat.size > 0 && <div role="alert" className="fx-alert">
                 <span>Sebagian pengaturan gagal dimuat. Fitur yang bermasalah dikunci agar izin tersimpan tetap aman.</span>
-                <button type="button" className="fa-link" disabled={!!savingKey} onClick={async () => {
+                <button type="button" className="fx-link" disabled={!!savingKey} onClick={async () => {
                     if (dirty && !(await Swal.fire({ title: 'Muat ulang pengaturan?', text: 'Perubahan yang belum disimpan akan dibatalkan.', icon: 'warning', showCancelButton: true, confirmButtonText: 'Muat ulang', cancelButtonText: 'Batal' })).isConfirmed) return;
                     void muatSemua();
                 }}>Coba lagi</button>
@@ -1066,35 +1066,35 @@ export default function FeatureAccessTab({ onDirtyChange }: { onDirtyChange?: (d
                 />
             </FilterToolbar>
 
-            <div className="fa-bar">
-                <div className="fa-filterChips" role="group" aria-label="Saring status">
+            <div className="fx-bar">
+                <div className="fx-filterChips" role="group" aria-label="Saring status">
                     {statusChips.map(c => (
-                        <button key={c.key} type="button" className={`fa-fchip ${statusFilter === c.key ? 'isOn' : ''}`} aria-pressed={statusFilter === c.key} onClick={() => setStatusFilter(c.key)}>
-                            {c.label}{c.count ? <span className="fa-fcount">{c.count}</span> : null}
+                        <button key={c.key} type="button" className={`fx-fchip ${statusFilter === c.key ? 'isOn' : ''}`} aria-pressed={statusFilter === c.key} onClick={() => setStatusFilter(c.key)}>
+                            {c.label}{c.count ? <span className="fx-fcount">{c.count}</span> : null}
                         </button>
                     ))}
                 </div>
-                <span className="fa-muted fa-hint"><i className="bi bi-info-circle"></i> Mengatur tindakan di dalam halaman. Akses membuka halaman diatur di tab Akses Halaman.</span>
+                <span className="fx-muted fx-hint"><i className="bi bi-info-circle"></i> Mengatur tindakan di dalam halaman. Akses membuka halaman diatur di tab Akses Halaman.</span>
             </div>
 
             {isMobile ? (
-                <div className="fa-card">{daftar}</div>
+                <div className="fx-card">{daftar}</div>
             ) : (
-                <div className="fa-card fa-split">
-                    <div className="fa-rail">{daftar}</div>
+                <div className="fx-card fx-split">
+                    <div className="fx-rail">{daftar}</div>
                     {visibleModuls.length > 0 ? (
-                        <div className="fa-panel">
-                            <div className="fa-panelHead">
-                                <i className={`bi ${selected.ikon} fa-panelIcon`}></i>
+                        <div className="fx-panel">
+                            <div className="fx-panelHead">
+                                <i className={`bi ${selected.ikon} fx-panelIcon`}></i>
                                 <div>
-                                    <h3 className="fa-panelTitle">{selected.judul}</h3>
-                                    <p className="fa-muted">{selected.keterangan}</p>
+                                    <h3 className="fx-panelTitle">{selected.judul}</h3>
+                                    <p className="fx-muted">{selected.keterangan}</p>
                                 </div>
                             </div>
                             {renderDetail(selected)}
-                            <div className={`fa-saveBar ${ringkas(selected).berubah ? 'isDirty' : ''}`}>{tombolSimpan(selected)}</div>
+                            <div className={`fx-saveBar ${ringkas(selected).berubah ? 'isDirty' : ''}`}>{tombolSimpan(selected)}</div>
                         </div>
-                    ) : <div className="fa-panel fa-empty"><p>Pilih fitur di kiri.</p></div>}
+                    ) : <div className="fx-panel fx-empty"><p>Pilih fitur di kiri.</p></div>}
                 </div>
             )}
 
@@ -1104,85 +1104,85 @@ export default function FeatureAccessTab({ onDirtyChange }: { onDirtyChange?: (d
                     subtitle={sheetModul.grup}
                     onClose={() => setSheetKey(null)}
                     full
-                    footer={<div className="fa-sheetFoot">{tombolSimpan(sheetModul)}</div>}
+                    footer={<div className="fx-sheetFoot">{tombolSimpan(sheetModul)}</div>}
                 >
-                    <p className="fa-muted fa-sheetDesc">{sheetModul.keterangan}</p>
+                    <p className="fx-muted fx-sheetDesc">{sheetModul.keterangan}</p>
                     {renderDetail(sheetModul)}
                 </MobileSheet>
             )}
 
-            <style jsx>{`
-                .fa-page { display: flex; flex-direction: column; gap: 10px; }
-                .fa-muted { color: var(--n-muted, #64748b); font-size: 0.78rem; margin: 0; }
-                .fa-card { background: var(--n-card, #fff); border: 1px solid var(--n-border, #e2e8f0); border-radius: 14px; overflow: hidden; }
-                .fa-split { display: grid; grid-template-columns: 300px minmax(0, 1fr); min-height: 540px; }
-                .fa-rail { border-right: 1px solid var(--n-border, #e2e8f0); max-height: 72vh; overflow-y: auto; }
+            <style jsx global>{`
+                .fx-page { display: flex; flex-direction: column; gap: 10px; }
+                .fx-muted { color: var(--n-muted, #64748b); font-size: 0.78rem; margin: 0; }
+                .fx-card { background: var(--n-card, #fff); border: 1px solid var(--n-border, #e2e8f0); border-radius: 14px; overflow: hidden; }
+                .fx-split { display: grid; grid-template-columns: 300px minmax(0, 1fr); min-height: 540px; }
+                .fx-rail { border-right: 1px solid var(--n-border, #e2e8f0); max-height: 72vh; overflow-y: auto; }
 
-                .fa-alert { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 12px; border-radius: 10px; background: rgba(239, 68, 68, .08); color: #b91c1c; font-size: 0.8rem; margin: 0; }
-                .fa-alert--warn { background: rgba(245, 158, 11, .12); color: #b45309; }
-                .fa-link { border: 0; background: transparent; color: var(--n-primary, #1d6bf3); font: inherit; font-size: 0.8rem; cursor: pointer; padding: 0; white-space: nowrap; }
-                .fa-link:hover { text-decoration: underline; }
-                .fa-link:disabled { opacity: .5; cursor: not-allowed; }
+                .fx-alert { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 12px; border-radius: 10px; background: rgba(239, 68, 68, .08); color: #b91c1c; font-size: 0.8rem; margin: 0; }
+                .fx-alert--warn { background: rgba(245, 158, 11, .12); color: #b45309; }
+                .fx-link { border: 0; background: transparent; color: var(--n-primary, #1d6bf3); font: inherit; font-size: 0.8rem; cursor: pointer; padding: 0; white-space: nowrap; }
+                .fx-link:hover { text-decoration: underline; }
+                .fx-link:disabled { opacity: .5; cursor: not-allowed; }
 
-                .fa-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-                .fa-filterChips { display: flex; gap: 6px; flex-wrap: wrap; }
-                .fa-fchip { border: 1px solid var(--n-border, #e2e8f0); background: var(--n-card, #fff); color: var(--n-muted, #475569); border-radius: 999px; padding: 4px 11px; font: inherit; font-size: 0.75rem; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; }
-                .fa-fchip.isOn { background: var(--n-soft, #e8f1ff); border-color: transparent; color: var(--n-primary, #1d6bf3); font-weight: 600; }
-                .fa-fcount { font-size: 0.68rem; }
-                .fa-hint { display: inline-flex; gap: 6px; align-items: center; }
+                .fx-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+                .fx-filterChips { display: flex; gap: 6px; flex-wrap: wrap; }
+                .fx-fchip { border: 1px solid var(--n-border, #e2e8f0); background: var(--n-card, #fff); color: var(--n-muted, #475569); border-radius: 999px; padding: 4px 11px; font: inherit; font-size: 0.75rem; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; }
+                .fx-fchip.isOn { background: var(--n-soft, #e8f1ff); border-color: transparent; color: var(--n-primary, #1d6bf3); font-weight: 600; }
+                .fx-fcount { font-size: 0.68rem; }
+                .fx-hint { display: inline-flex; gap: 6px; align-items: center; }
 
-                .fa-group + .fa-group { border-top: 1px solid var(--n-border, #e2e8f0); }
-                .fa-groupHead { width: 100%; display: flex; align-items: center; gap: 8px; padding: 9px 12px; border: 0; background: var(--n-bg, #f8fafc); font: inherit; cursor: pointer; text-align: left; color: var(--n-ink, #0f172a); position: sticky; top: 0; z-index: 1; }
-                .fa-groupIcon { color: var(--n-primary, #1d6bf3); font-size: 0.82rem; }
-                .fa-groupName { font-size: 0.8rem; font-weight: 700; flex: 1; min-width: 0; }
-                .fa-count { font-size: 0.72rem; color: var(--n-muted, #64748b); }
-                .fa-chev { color: var(--n-muted, #94a3b8); font-size: 0.75rem; }
-                .fa-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #f59e0b; margin-left: 6px; flex-shrink: 0; }
+                .fx-group + .fx-group { border-top: 1px solid var(--n-border, #e2e8f0); }
+                .fx-groupHead { width: 100%; display: flex; align-items: center; gap: 8px; padding: 9px 12px; border: 0; background: var(--n-bg, #f8fafc); font: inherit; cursor: pointer; text-align: left; color: var(--n-ink, #0f172a); position: sticky; top: 0; z-index: 1; }
+                .fx-groupIcon { color: var(--n-primary, #1d6bf3); font-size: 0.82rem; }
+                .fx-groupName { font-size: 0.8rem; font-weight: 700; flex: 1; min-width: 0; }
+                .fx-count { font-size: 0.72rem; color: var(--n-muted, #64748b); }
+                .fx-chev { color: var(--n-muted, #94a3b8); font-size: 0.75rem; }
+                .fx-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #f59e0b; margin-left: 6px; flex-shrink: 0; }
 
-                .fa-item { width: 100%; display: flex; align-items: center; gap: 8px; text-align: left; padding: 9px 12px 9px 34px; border: 0; border-top: 1px solid var(--n-border, #f1f5f9); border-left: 3px solid transparent; background: transparent; font: inherit; cursor: pointer; color: var(--n-ink, #0f172a); }
-                .fa-item:hover { background: var(--n-soft, #f6f9ff); }
-                .fa-item.isActive { background: var(--n-soft, #e8f1ff); border-left-color: var(--n-primary, #1d6bf3); }
-                .fa-item.isActive .fa-itemTitle { color: var(--n-primary, #1d6bf3); }
-                .fa-itemText { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-                .fa-itemTitle { font-size: 0.83rem; font-weight: 600; display: inline-flex; align-items: center; }
-                .fa-itemMeta { font-size: 0.72rem; color: var(--n-muted, #64748b); }
-                .fa-itemMeta.isExtra { color: var(--n-primary, #1d6bf3); }
-                .fa-itemMeta.isErr { color: #b91c1c; }
+                .fx-item { width: 100%; display: flex; align-items: center; gap: 8px; text-align: left; padding: 9px 12px 9px 34px; border: 0; border-top: 1px solid var(--n-border, #f1f5f9); border-left: 3px solid transparent; background: transparent; font: inherit; cursor: pointer; color: var(--n-ink, #0f172a); }
+                .fx-item:hover { background: var(--n-soft, #f6f9ff); }
+                .fx-item.isActive { background: var(--n-soft, #e8f1ff); border-left-color: var(--n-primary, #1d6bf3); }
+                .fx-item.isActive .fx-itemTitle { color: var(--n-primary, #1d6bf3); }
+                .fx-itemText { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+                .fx-itemTitle { font-size: 0.83rem; font-weight: 600; display: inline-flex; align-items: center; }
+                .fx-itemMeta { font-size: 0.72rem; color: var(--n-muted, #64748b); }
+                .fx-itemMeta.isExtra { color: var(--n-primary, #1d6bf3); }
+                .fx-itemMeta.isErr { color: #b91c1c; }
 
-                .fa-panel { display: flex; flex-direction: column; min-width: 0; }
-                .fa-panelHead { display: flex; gap: 12px; align-items: flex-start; padding: 14px 16px 10px; }
-                .fa-panelIcon { font-size: 1.1rem; color: var(--n-primary, #1d6bf3); background: var(--n-soft, #e8f1ff); border-radius: 10px; width: 36px; height: 36px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
-                .fa-panelTitle { margin: 0 0 2px; font-size: 1rem; font-weight: 700; color: var(--n-ink, #0f172a); }
+                .fx-panel { display: flex; flex-direction: column; min-width: 0; }
+                .fx-panelHead { display: flex; gap: 12px; align-items: flex-start; padding: 14px 16px 10px; }
+                .fx-panelIcon { font-size: 1.1rem; color: var(--n-primary, #1d6bf3); background: var(--n-soft, #e8f1ff); border-radius: 10px; width: 36px; height: 36px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+                .fx-panelTitle { margin: 0 0 2px; font-size: 1rem; font-weight: 700; color: var(--n-ink, #0f172a); }
 
-                .fa-detail { flex: 1; display: flex; flex-direction: column; }
-                .fa-detail > .fa-alert { margin: 0 16px 10px; }
-                .fa-sec { padding: 11px 16px; border-top: 1px solid var(--n-border, #eef2f7); display: flex; flex-direction: column; gap: 8px; }
-                .fa-secTitle { margin: 0; font-size: 0.76rem; font-weight: 600; color: var(--n-muted, #475569); display: flex; align-items: center; gap: 6px; }
-                .fa-secTitle--danger { color: #b91c1c; }
-                .fa-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-                .fa-chip { display: inline-flex; align-items: center; gap: 4px; font-size: 0.75rem; border-radius: 999px; padding: 3px 10px; }
-                .fa-chip button { border: 0; background: transparent; color: inherit; padding: 0; margin-right: -4px; cursor: pointer; display: inline-flex; font-size: 0.9rem; line-height: 1; }
-                .fa-chip button:disabled { cursor: not-allowed; opacity: .5; }
-                .fa-chip--lock { background: var(--n-bg, #f1f5f9); color: var(--n-muted, #475569); }
-                .fa-chip--on { background: var(--n-soft, #e8f1ff); color: var(--n-primary, #1d6bf3); }
-                .fa-chip--off { background: rgba(239, 68, 68, .1); color: #b91c1c; }
+                .fx-detail { flex: 1; display: flex; flex-direction: column; }
+                .fx-detail > .fx-alert { margin: 0 16px 10px; }
+                .fx-sec { padding: 11px 16px; border-top: 1px solid var(--n-border, #eef2f7); display: flex; flex-direction: column; gap: 8px; }
+                .fx-secTitle { margin: 0; font-size: 0.76rem; font-weight: 600; color: var(--n-muted, #475569); display: flex; align-items: center; gap: 6px; }
+                .fx-secTitle--danger { color: #b91c1c; }
+                .fx-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+                .fx-chip { display: inline-flex; align-items: center; gap: 4px; font-size: 0.75rem; border-radius: 999px; padding: 3px 10px; }
+                .fx-chip button { border: 0; background: transparent; color: inherit; padding: 0; margin-right: -4px; cursor: pointer; display: inline-flex; font-size: 0.9rem; line-height: 1; }
+                .fx-chip button:disabled { cursor: not-allowed; opacity: .5; }
+                .fx-chip--lock { background: var(--n-bg, #f1f5f9); color: var(--n-muted, #475569); }
+                .fx-chip--on { background: var(--n-soft, #e8f1ff); color: var(--n-primary, #1d6bf3); }
+                .fx-chip--off { background: rgba(239, 68, 68, .1); color: #b91c1c; }
 
-                .fa-saveBar { position: sticky; bottom: 0; display: flex; align-items: center; gap: 12px; padding: 9px 16px; border-top: 1px solid var(--n-border, #e2e8f0); background: var(--n-card, #fff); }
-                .fa-saveBar.isDirty { background: var(--n-soft, #e8f1ff); }
-                .fa-saveText { flex: 1; font-size: 0.8rem; color: var(--n-muted, #64748b); }
-                .fa-saveBar.isDirty .fa-saveText { color: var(--n-primary, #1d6bf3); font-weight: 600; }
-                .fa-sheetFoot { display: flex; align-items: center; gap: 10px; width: 100%; }
-                .fa-sheetDesc { padding: 0 16px 10px; }
+                .fx-saveBar { position: sticky; bottom: 0; display: flex; align-items: center; gap: 12px; padding: 9px 16px; border-top: 1px solid var(--n-border, #e2e8f0); background: var(--n-card, #fff); }
+                .fx-saveBar.isDirty { background: var(--n-soft, #e8f1ff); }
+                .fx-saveText { flex: 1; font-size: 0.8rem; color: var(--n-muted, #64748b); }
+                .fx-saveBar.isDirty .fx-saveText { color: var(--n-primary, #1d6bf3); font-weight: 600; }
+                .fx-sheetFoot { display: flex; align-items: center; gap: 10px; width: 100%; }
+                .fx-sheetDesc { padding: 0 16px 10px; }
 
-                .fa-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 40px 16px; color: var(--n-muted, #64748b); font-size: 0.84rem; }
-                .fa-empty p { margin: 0; }
+                .fx-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 40px 16px; color: var(--n-muted, #64748b); font-size: 0.84rem; }
+                .fx-empty p { margin: 0; }
 
                 @media (max-width: 1023.98px) {
-                    .fa-hint { display: none; }
-                    .fa-filterChips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; width: 100%; }
-                    .fa-item { padding: 12px 12px 12px 34px; }
-                    .fa-sec { padding: 11px 16px; }
-                    .fa-saveText { font-size: 0.74rem; }
+                    .fx-hint { display: none; }
+                    .fx-filterChips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; width: 100%; }
+                    .fx-item { padding: 12px 12px 12px 34px; }
+                    .fx-sec { padding: 11px 16px; }
+                    .fx-saveText { font-size: 0.74rem; }
                 }
             `}</style>
         </div>

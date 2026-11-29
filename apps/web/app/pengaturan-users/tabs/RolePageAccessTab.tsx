@@ -810,7 +810,7 @@ export default function RolePageAccessTab({ onDirtyChange }: { onDirtyChange?: (
         </Modal>
       )}
 
-      <style jsx>{`
+      <style jsx global>{`
         .rpa { display: flex; flex-direction: column; gap: 10px; }
         .rpa__card {
           background: var(--n-card, #fff);
