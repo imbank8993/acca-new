@@ -100,6 +100,16 @@ type FormState = {
 
 const MAKS_ANGGOTA = 6;
 
+/** Salinan isian form di localStorage, untuk dipulihkan setelah refresh/tab tertutup. */
+type SalinanIsian = {
+  f: FormState;
+  rubrikId: string;
+  jenisId: string;
+  pindahRubrik: boolean;
+  versiServer: string;
+  waktu: number;
+};
+
 const today = () => {
   const d = new Date();
   return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
@@ -144,7 +154,7 @@ export default function KirView({ user }: { user: { roles?: string[]; role?: str
   const [statusFilter, setStatusFilter] = useState('');
   const [search, setSearch] = useState('');
 
-  const [form, setForm] = useState<{ state: FormState; rubrik: RubrikVersi; jenis: Jenis; penguji: string } | null>(null);
+  const [form, setForm] = useState<{ state: FormState; rubrik: RubrikVersi; jenis: Jenis; penguji: string; versiServer?: string } | null>(null);
   const [sheet, setSheet] = useState<Penilaian | null>(null);
   const [imporBuka, setImporBuka] = useState(false);
   const isMobile = useIsMobile();
@@ -239,6 +249,7 @@ export default function KirView({ user }: { user: { roles?: string[]; role?: str
         rubrik,
         jenis: j,
         penguji: row.penilai_nama,
+        versiServer: row.updated_at,
         state: {
           id: row.id,
           anggota: row.anggota,
@@ -297,6 +308,8 @@ export default function KirView({ user }: { user: { roles?: string[]; role?: str
         jenis={form.jenis}
         jenisAktif={jenisAktif}
         getRubrik={getRubrik}
+        kunciIsian={`kir-isian:${user?.nama || '-'}:${form.state.id || 'baru'}`}
+        versiServer={form.versiServer || ''}
         onCancel={() => setForm(null)}
         onSaved={async (msg) => {
           setForm(null);
@@ -532,6 +545,8 @@ function KirForm({
   jenis: jenisAwal,
   jenisAktif,
   getRubrik,
+  kunciIsian,
+  versiServer,
   onCancel,
   onSaved,
 }: {
@@ -542,6 +557,10 @@ function KirForm({
   jenis: Jenis;
   jenisAktif: Jenis[];
   getRubrik: (id: string) => Promise<RubrikVersi>;
+  /** Kunci localStorage salinan isian yang belum tersimpan (per pengguna & penilaian). */
+  kunciIsian: string;
+  /** `updated_at` penilaian di server; salinan dari versi lain dianggap usang. */
+  versiServer: string;
   onCancel: () => void;
   onSaved: (msg: string) => void;
 }) {
@@ -552,6 +571,10 @@ function KirForm({
   const [roster, setRoster] = useState<Siswa[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  // Simpan otomatis ke browser baru aktif setelah tawaran pemulihan dijawab,
+  // agar salinan lama tidak tertimpa sebelum sempat dipulihkan.
+  const [siapSalin, setSiapSalin] = useState(false);
+  const cekPulihkan = useRef(false);
 
   useEffect(() => {
     let alive = true;
@@ -573,6 +596,97 @@ function KirForm({
   const hasil = useMemo(() => kirHitung(data, infoPendekatan, f.skor, f.skor_campuran, false), [data, infoPendekatan, f.skor, f.skor_campuran]);
   const adaSkor = Object.values(f.skor).some((v) => typeof v === 'number') || Object.keys(f.skor_campuran).length > 0;
   const versiAktif = jenis.rubrik_aktif;
+  const berubah = useMemo(
+    () => JSON.stringify(f) !== JSON.stringify(initial) || rubrik.id !== rubrikAwal.id || pindahRubrik,
+    [f, initial, rubrik.id, rubrikAwal.id, pindahRubrik]
+  );
+
+  // Tawarkan pemulihan salinan isian yang belum tersimpan (sekali saat form dibuka).
+  useEffect(() => {
+    if (cekPulihkan.current) return;
+    cekPulihkan.current = true;
+    let salinan: SalinanIsian | null = null;
+    try {
+      salinan = JSON.parse(localStorage.getItem(kunciIsian) || 'null');
+    } catch {
+      salinan = null;
+    }
+    if (!salinan?.f || salinan.versiServer !== versiServer) {
+      if (salinan) localStorage.removeItem(kunciIsian);
+      setSiapSalin(true);
+      return;
+    }
+    const s = salinan;
+    (async () => {
+      const res = await Swal.fire({
+        title: 'Pulihkan isian yang belum tersimpan?',
+        text: `Ada isian dari ${new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(s.waktu))} yang belum disimpan.`,
+        icon: 'question',
+        showCancelButton: true,
+        confirmButtonText: 'Pulihkan',
+        cancelButtonText: 'Buang',
+        allowOutsideClick: false,
+      });
+      if (res.isConfirmed) {
+        try {
+          const j = s.jenisId === jenis.id ? jenis : jenisAktif.find((x) => x.id === s.jenisId);
+          if (!j) throw new Error('Jenis penilaian pada isian tersebut sudah tidak aktif.');
+          if (s.rubrikId !== rubrik.id) setRubrik(await getRubrik(s.rubrikId));
+          setJenis(j);
+          setPindahRubrik(!!s.pindahRubrik);
+          setF(s.f);
+        } catch (e) {
+          setError(`Isian tidak dapat dipulihkan: ${errorMessage(e)}`);
+          localStorage.removeItem(kunciIsian);
+        }
+      } else {
+        localStorage.removeItem(kunciIsian);
+      }
+      setSiapSalin(true);
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Salin isian ke browser setiap kali berubah (jeda singkat agar tidak menulis tiap ketukan).
+  useEffect(() => {
+    if (!siapSalin) return;
+    const t = setTimeout(() => {
+      try {
+        if (!berubah) return localStorage.removeItem(kunciIsian);
+        const salinan: SalinanIsian = { f, rubrikId: rubrik.id, jenisId: jenis.id, pindahRubrik, versiServer, waktu: Date.now() };
+        localStorage.setItem(kunciIsian, JSON.stringify(salinan));
+      } catch {
+        // Penyimpanan browser penuh/diblokir: peringatan sebelum keluar tetap berlaku.
+      }
+    }, 400);
+    return () => clearTimeout(t);
+  }, [siapSalin, berubah, f, rubrik.id, jenis.id, pindahRubrik, kunciIsian, versiServer]);
+
+  // Peringatan browser saat refresh/tutup tab bila ada isian yang belum disimpan ke server.
+  useEffect(() => {
+    if (!berubah) return;
+    const cegah = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', cegah);
+    return () => window.removeEventListener('beforeunload', cegah);
+  }, [berubah]);
+
+  const keluar = async () => {
+    if (berubah) {
+      const res = await Swal.fire({
+        title: 'Tinggalkan form?',
+        text: 'Isian belum disimpan ke server. Salinannya tetap ada di browser ini dan bisa dipulihkan saat form dibuka lagi.',
+        icon: 'warning',
+        showCancelButton: true,
+        confirmButtonText: 'Tinggalkan',
+        cancelButtonText: 'Tetap di sini',
+      });
+      if (!res.isConfirmed) return;
+    }
+    onCancel();
+  };
 
   // Siswa yang sudah tersimpan tetap muncul walau tidak lagi ada di daftar kelas aktif.
   const siswaMap = useMemo(() => {
@@ -677,6 +791,9 @@ function KirForm({
       };
       if (f.id) await kirApi(`penilaian/${f.id}`, 'PATCH', body);
       else await kirApi('penilaian', 'POST', body);
+      try {
+        localStorage.removeItem(kunciIsian);
+      } catch {}
       onSaved(status === 'Selesai' ? 'Penilaian disimpan.' : 'Draf disimpan.');
     } catch (e) {
       setError(errorMessage(e));
@@ -695,7 +812,7 @@ function KirForm({
   return (
     <div className="kir-page kir-form">
       <DetailHeader
-        onBack={onCancel}
+        onBack={keluar}
         avatar={false}
         name={f.id ? 'Ubah Penilaian' : 'Tambah Penilaian'}
         meta={`${jenis.nama} | Rubrik versi ${rubrik.versi}`}
