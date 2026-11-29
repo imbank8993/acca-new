@@ -463,7 +463,6 @@ export default function KirView({ user }: { user: { roles?: string[]; role?: str
                             )}
                             <td className="kir-num" title={r.penilai_nama}>
                               <span className="kir-strong">{nilaiText(r.nilai_akhir)}</span>
-                              {r.kategori && <div className="kir-muted kir-small">{r.kategori}</div>}
                               {r.status !== 'Selesai' && <div><span className="kir-badge draft">{r.status}</span></div>}
                             </td>
                             {idx === 0 && (
