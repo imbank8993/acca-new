@@ -6,6 +6,9 @@ import { PageLoader } from '@/components/ui/Spinner';
 import SearchableSelect, { type Option } from '@/components/ui/SearchableSelect';
 import FilterToolbar, { FilterSearch, FilterSelect } from '@/components/ui/FilterToolbar';
 import { formatRoleDisplay } from '@/lib/auth';
+import Button from '@/components/ui/Button';
+import { MobileSheet } from '@/components/mobile/MobileSheet';
+import { useIsMobile } from '@/hooks/use-breakpoint';
 
 interface UserAccessItem {
     id: string;
@@ -529,6 +532,19 @@ function parseKonfig(nilai: unknown): AccessConfig {
 
 const configSnapshot = (cfg: AccessConfig) => JSON.stringify({ roles: [...cfg.allowedRoles].sort(), users: cfg.allowedUsers.map(u => String(u.id)).sort(), revokes: (cfg.revokedUsers || []).map(u => String(u.id)).sort() });
 
+type StatusFilter = 'all' | 'extra' | 'dirty' | 'failed';
+
+/** Fitur turunan yang ikut menerima akses dari kartu induknya. */
+const SUMBER_WARISAN: Record<string, string> = {
+    jurnal_input_access_config: 'jurnal_access_config',
+    jurnal_review_banding_access_config: 'jurnal_access_config',
+    jurnal_generate_access_config: 'jurnal_access_config',
+    informasi_akademik_access_config: 'informasi_access_config',
+    informasi_keasramaan_access_config: 'informasi_access_config',
+    informasi_kesiswaan_access_config: 'informasi_access_config',
+    informasi_umum_access_config: 'informasi_access_config',
+};
+
 export default function FeatureAccessTab({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => void } = {}) {
     const [loading, setLoading] = useState(true);
     const [savingKey, setSavingKey] = useState<string | null>(null);
@@ -542,12 +558,16 @@ export default function FeatureAccessTab({ onDirtyChange }: { onDirtyChange?: (d
     const [dbRoles, setDbRoles] = useState<RoleApiItem[]>([]);
     const [rawUserList, setRawUserList] = useState<UserApiItem[]>([]);
 
-    /** Search & filter state */
+
+    /** Pencarian, saringan, dan fitur yang sedang dibuka. */
     const [search, setSearch] = useState('');
-    const [filterGrup, setFilterGrup] = useState<string | null>(MODUL[0].grup);
-    const [editingKey, setEditingKey] = useState<string | null>(null);
-    const [dirtyOnly, setDirtyOnly] = useState(false);
+    const [filterGrup, setFilterGrup] = useState<string | null>(null);
+    const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
     const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
+    const [selectedKey, setSelectedKey] = useState<string>(MODUL[0].settingKey);
+    /** Mobile: fitur yang dibuka di lembar bawah. */
+    const [sheetKey, setSheetKey] = useState<string | null>(null);
+    const isMobile = useIsMobile();
 
     const muatSemua = useCallback(async () => {
         const request = ++loadId.current;
@@ -774,40 +794,62 @@ export default function FeatureAccessTab({ onDirtyChange }: { onDirtyChange?: (d
         }
     };
 
+    /** Ringkasan satu fitur — dipakai di daftar maupun panel detail. */
+    const ringkas = (m: ModulItem) => {
+        const cfg = konfig[m.settingKey] ?? KONFIG_AWAL;
+        const bawaan = [...ROLE_ADMIN, ...(m.peranBawaan || [])];
+        const roleTerpilih = cfg.allowedRoles.filter(r => !bawaan.includes(String(r).toUpperCase()));
+        const userTerpilih = cfg.allowedUsers;
+        const dikecualikan = cfg.revokedUsers || [];
+        const berubah = savedSnapshots[m.settingKey] !== configSnapshot(cfg);
+        const gagal = gagalMuat.has(m.settingKey);
+        const sourceKey = SUMBER_WARISAN[m.settingKey] || null;
+        const sourceCfg = sourceKey ? konfig[sourceKey] : null;
+        const warisanRole = sourceCfg ? sourceCfg.allowedRoles.filter(r => !ROLE_ADMIN.includes(r.toUpperCase())) : [];
+        const warisanUser = sourceCfg ? sourceCfg.allowedUsers.map(u => u.nama) : [];
+        const bagian: string[] = [];
+        if (roleTerpilih.length) bagian.push(`${roleTerpilih.length} role`);
+        if (userTerpilih.length) bagian.push(`${userTerpilih.length} pengguna`);
+        if (dikecualikan.length) bagian.push(`${dikecualikan.length} dikecualikan`);
+        const teks = gagal ? 'Gagal dimuat' : bagian.length ? bagian.join(' · ') : 'Hanya bawaan';
+        return { cfg, bawaan, roleTerpilih, userTerpilih, dikecualikan, berubah, gagal, sourceKey, warisanRole, warisanUser, teks, punyaTambahan: bagian.length > 0 };
+    };
+
     /** Bangun pengelompokan: { grupName → ModulItem[] } */
     const groupedModuls = useMemo(() => {
         const map = new Map<string, ModulItem[]>();
         const q = search.toLowerCase().trim();
         for (const m of MODUL) {
-            if (dirtyOnly && savedSnapshots[m.settingKey] === configSnapshot(konfig[m.settingKey] ?? KONFIG_AWAL)) continue;
-            // Filter per grup
+            const r = ringkas(m);
+            if (statusFilter === 'dirty' && !r.berubah) continue;
+            if (statusFilter === 'extra' && !r.punyaTambahan) continue;
+            if (statusFilter === 'failed' && !r.gagal) continue;
             if (filterGrup && m.grup !== filterGrup) continue;
-            // Filter per search
-            if (q && !m.judul.toLowerCase().includes(q) && !m.keterangan.toLowerCase().includes(q) && !m.grup.toLowerCase().includes(q)) continue;
+            if (q) {
+                // Cocokkan juga nama role / pengguna yang diberi akses: "fitur apa saja milik Andi?"
+                const teksCari = [
+                    m.judul, m.keterangan, m.grup,
+                    ...r.cfg.allowedRoles.map(x => `${x} ${formatRoleDisplay(x)}`),
+                    ...r.userTerpilih.map(u => u.nama || ''),
+                    ...r.dikecualikan.map(u => u.nama || ''),
+                ].join(' ').toLowerCase();
+                if (!teksCari.includes(q)) continue;
+            }
             if (!map.has(m.grup)) map.set(m.grup, []);
             map.get(m.grup)!.push(m);
         }
-        // Urutkan sesuai GRUP_ORDER
         const sorted: [string, ModulItem[]][] = [];
-        for (const g of GRUP_ORDER) {
-            if (map.has(g)) sorted.push([g, map.get(g)!]);
-        }
-        // Tambahkan grup yang tidak ada di GRUP_ORDER (kalau ada)
-        for (const [g, items] of map) {
-            if (!GRUP_ORDER.includes(g)) sorted.push([g, items]);
-        }
+        for (const g of GRUP_ORDER) if (map.has(g)) sorted.push([g, map.get(g)!]);
+        for (const [g, items] of map) if (!GRUP_ORDER.includes(g)) sorted.push([g, items]);
         return sorted;
-    }, [search, filterGrup, dirtyOnly, savedSnapshots, konfig]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [search, filterGrup, statusFilter, savedSnapshots, konfig, gagalMuat]);
 
-    /** Daftar semua grup unik (untuk filter chips). */
+    /** Daftar semua grup unik (untuk filter). */
     const allGroups = useMemo(() => {
-        const seen = new Set<string>();
         const result: string[] = [];
         for (const g of [...new Set([...GRUP_ORDER, ...MODUL.map(m => m.grup)])]) {
-            if (MODUL.some(m => m.grup === g) && !seen.has(g)) {
-                seen.add(g);
-                result.push(g);
-            }
+            if (MODUL.some(m => m.grup === g) && !result.includes(g)) result.push(g);
         }
         return result;
     }, []);
@@ -815,440 +857,332 @@ export default function FeatureAccessTab({ onDirtyChange }: { onDirtyChange?: (d
     const toggleGroup = (grup: string) => {
         setCollapsedGroups(prev => {
             const next = new Set(prev);
-            if (next.has(grup)) next.delete(grup);
-            else next.add(grup);
+            if (next.has(grup)) next.delete(grup); else next.add(grup);
             return next;
         });
     };
 
-    const totalFiltered = groupedModuls.reduce((sum, [, items]) => sum + items.length, 0);
+    const visibleModuls = groupedModuls.flatMap(([, items]) => items);
+    const dirtyCount = MODUL.filter(m => savedSnapshots[m.settingKey] !== configSnapshot(konfig[m.settingKey] ?? KONFIG_AWAL)).length;
+
+    // Desktop: bila fitur terpilih tersaring keluar, pindah ke fitur pertama yang tampil.
+    useEffect(() => {
+        if (isMobile || !visibleModuls.length) return;
+        if (!visibleModuls.some(m => m.settingKey === selectedKey)) setSelectedKey(visibleModuls[0].settingKey);
+    }, [isMobile, visibleModuls, selectedKey]);
+
+    const batalkan = (m: ModulItem) => {
+        const snap = savedSnapshots[m.settingKey];
+        if (!snap) return;
+        const s = JSON.parse(snap) as { roles: string[]; users: string[]; revokes: string[] };
+        setKonfig(prev => {
+            const cur = prev[m.settingKey] ?? KONFIG_AWAL;
+            const semuaUser = new Map<string, UserAccessItem>();
+            [...cur.allowedUsers, ...(cur.revokedUsers || [])].forEach(u => semuaUser.set(String(u.id), u));
+            const ambil = (id: string): UserAccessItem => {
+                const ada = semuaUser.get(id);
+                if (ada) return ada;
+                const found = rawUserList.find(u => String(u.id || u.user_id) === id);
+                return { id, nama: found?.nama || found?.name || found?.nama_lengkap || `User #${id}` };
+            };
+            return { ...prev, [m.settingKey]: { ...cur, allowedRoles: s.roles, allowedUsers: s.users.map(ambil), revokedUsers: s.revokes.map(ambil) } };
+        });
+    };
 
     if (loading) return <PageLoader minHeight="300px" dotsOnly size={18} />;
 
+    const statusChips: { key: StatusFilter; label: string; count?: number }[] = [
+        { key: 'all', label: 'Semua' },
+        { key: 'extra', label: 'Ada tambahan' },
+        { key: 'dirty', label: 'Belum disimpan', count: dirtyCount },
+        ...(gagalMuat.size ? [{ key: 'failed' as StatusFilter, label: 'Gagal dimuat', count: gagalMuat.size }] : []),
+    ];
+
+    /** Isi detail satu fitur — sama untuk panel kanan (desktop) dan lembar bawah (mobile). */
+    const renderDetail = (m: ModulItem) => {
+        const r = ringkas(m);
+        const kunci = r.gagal || !!savingKey;
+        const filteredRoleOptions = roleOptions.filter(opt => !(m.peranBawaan || []).includes(String(opt.value).toUpperCase()));
+        const sumberJudul = r.sourceKey ? MODUL.find(x => x.settingKey === r.sourceKey)?.judul || r.sourceKey : '';
+        return (
+            <div className="fa-detail">
+                {r.gagal && <p role="alert" className="fa-alert">Konfigurasi fitur ini belum berhasil dimuat. Gunakan Coba lagi sebelum mengubah izin.</p>}
+                {r.cfg.legacyPending && <p className="fa-alert fa-alert--warn">Penunjukan lama turut dimuat. Simpan fitur ini untuk menyelaraskannya dengan izin server.</p>}
+
+                <section className="fa-sec">
+                    <h4 className="fa-secTitle"><i className="bi bi-lock"></i> Bawaan sistem — selalu boleh</h4>
+                    <div className="fa-chips">
+                        {['ADMIN', ...(m.peranBawaan || [])].map(x => <span key={x} className="fa-chip fa-chip--lock">{formatRoleDisplay(x)}</span>)}
+                    </div>
+                </section>
+
+                {r.sourceKey && (
+                    <section className="fa-sec">
+                        <h4 className="fa-secTitle"><i className="bi bi-arrow-return-right"></i> Diwarisi dari &ldquo;{sumberJudul}&rdquo;</h4>
+                        <div className="fa-chips">
+                            {r.warisanRole.length + r.warisanUser.length === 0
+                                ? <span className="fa-muted">Belum ada penunjukan.</span>
+                                : <>
+                                    {r.warisanRole.map(x => <span key={`r-${x}`} className="fa-chip fa-chip--lock">{formatRoleDisplay(x)}</span>)}
+                                    {r.warisanUser.map((x, i) => <span key={`u-${i}`} className="fa-chip fa-chip--lock"><i className="bi bi-person"></i>{x}</span>)}
+                                </>}
+                        </div>
+                    </section>
+                )}
+
+                <section className="fa-sec">
+                    <h4 className="fa-secTitle"><i className="bi bi-people"></i> Role tambahan</h4>
+                    {r.roleTerpilih.length > 0 && (
+                        <div className="fa-chips">
+                            {r.roleTerpilih.map(x => (
+                                <span key={x} className="fa-chip fa-chip--on">
+                                    {formatRoleDisplay(x)}
+                                    <button type="button" aria-label={`Hapus role ${formatRoleDisplay(x)}`} disabled={kunci} onClick={() => ubahRole(m, r.roleTerpilih.filter(y => y !== x))}><i className="bi bi-x"></i></button>
+                                </span>
+                            ))}
+                        </div>
+                    )}
+                    <SearchableSelect options={filteredRoleOptions} value={r.roleTerpilih} onChange={v => ubahRole(m, v)} placeholder="Tambah role…" itemLabel="role" multiple showQuickActions={false} disabled={kunci} />
+                </section>
+
+                <section className="fa-sec">
+                    <h4 className="fa-secTitle"><i className="bi bi-person"></i> Pengguna khusus</h4>
+                    {r.userTerpilih.length > 0 && (
+                        <div className="fa-chips">
+                            {r.userTerpilih.map(u => (
+                                <span key={u.id} className="fa-chip fa-chip--on" title={u.nip || u.username || ''}>
+                                    {u.nama}
+                                    <button type="button" aria-label={`Hapus ${u.nama}`} disabled={kunci} onClick={() => ubahUser(m.settingKey, r.userTerpilih.filter(y => y.id !== u.id).map(y => String(y.id)))}><i className="bi bi-x"></i></button>
+                                </span>
+                            ))}
+                        </div>
+                    )}
+                    <SearchableSelect options={userOptions} value={r.userTerpilih.map(u => String(u.id))} onChange={v => ubahUser(m.settingKey, v)} placeholder="Tambah pengguna…" itemLabel="pengguna" multiple showQuickActions={false} disabled={kunci} />
+                </section>
+
+                {m.isCapability && (
+                    <section className="fa-sec">
+                        <h4 className="fa-secTitle fa-secTitle--danger"><i className="bi bi-slash-circle"></i> Dikecualikan — mengalahkan izin role</h4>
+                        {r.dikecualikan.length > 0 && (
+                            <div className="fa-chips">
+                                {r.dikecualikan.map(u => (
+                                    <span key={u.id} className="fa-chip fa-chip--off">
+                                        {u.nama}
+                                        <button type="button" aria-label={`Hapus pengecualian ${u.nama}`} disabled={kunci} onClick={() => ubahUser(m.settingKey, r.dikecualikan.filter(y => y.id !== u.id).map(y => String(y.id)), true)}><i className="bi bi-x"></i></button>
+                                    </span>
+                                ))}
+                            </div>
+                        )}
+                        <SearchableSelect options={userOptions} value={r.dikecualikan.map(u => String(u.id))} onChange={v => ubahUser(m.settingKey, v, true)} placeholder="Kecualikan pengguna…" itemLabel="pengguna" multiple showQuickActions={false} disabled={kunci} />
+                    </section>
+                )}
+            </div>
+        );
+    };
+
+    const totalEfektif = (m: ModulItem) => {
+        const r = ringkas(m);
+        const roleCount = 1 + (m.peranBawaan?.length || 0) + r.roleTerpilih.length + r.warisanRole.length;
+        const orang = r.userTerpilih.length + r.warisanUser.length;
+        return `Total: ${roleCount} role${orang ? ` + ${orang} orang` : ''}${r.dikecualikan.length ? `, ${r.dikecualikan.length} dikecualikan` : ''}`;
+    };
+
+    const tombolSimpan = (m: ModulItem) => {
+        const r = ringkas(m);
+        return (
+            <>
+                <span className="fa-saveText">{r.berubah ? 'Belum disimpan · ' : ''}{totalEfektif(m)}</span>
+                {r.berubah && <button type="button" className="fa-link" onClick={() => batalkan(m)} disabled={!!savingKey}>Batalkan</button>}
+                <Button variant="primary" icon="save" onClick={() => void simpan(m)} isLoading={savingKey === m.settingKey} disabled={!!savingKey || r.gagal || (!r.berubah && !r.cfg.legacyPending)}>
+                    Simpan
+                </Button>
+            </>
+        );
+    };
+
+    const selected = MODUL.find(m => m.settingKey === selectedKey) || MODUL[0];
+    const sheetModul = sheetKey ? MODUL.find(m => m.settingKey === sheetKey) : null;
+
+    const daftar = (
+        <div className="fa-list">
+            {groupedModuls.map(([grup, items]) => {
+                const isCollapsed = collapsedGroups.has(grup) && !search;
+                const dirtyInGroup = items.filter(m => ringkas(m).berubah).length;
+                return (
+                    <div className="fa-group" key={grup}>
+                        <button type="button" className="fa-groupHead" aria-expanded={!isCollapsed} onClick={() => toggleGroup(grup)}>
+                            <i className={`bi ${isCollapsed ? 'bi-chevron-right' : 'bi-chevron-down'} fa-chev`}></i>
+                            <i className={`bi ${GRUP_IKON[grup] || 'bi-folder-fill'} fa-groupIcon`}></i>
+                            <span className="fa-groupName">{grup}</span>
+                            {dirtyInGroup > 0 && <span className="fa-dot" title={`${dirtyInGroup} belum disimpan`}></span>}
+                            <span className="fa-count">{items.length}</span>
+                        </button>
+                        {!isCollapsed && items.map(m => {
+                            const r = ringkas(m);
+                            const active = !isMobile && m.settingKey === selected.settingKey;
+                            return (
+                                <button
+                                    key={m.settingKey}
+                                    type="button"
+                                    className={`fa-item ${active ? 'isActive' : ''}`}
+                                    aria-current={active ? 'true' : undefined}
+                                    onClick={() => (isMobile ? setSheetKey(m.settingKey) : setSelectedKey(m.settingKey))}
+                                >
+                                    <span className="fa-itemText">
+                                        <span className="fa-itemTitle">{m.judul}{r.berubah && <span className="fa-dot" title="Belum disimpan"></span>}</span>
+                                        <span className={`fa-itemMeta ${r.gagal ? 'isErr' : r.punyaTambahan ? 'isExtra' : ''}`}>{r.teks}</span>
+                                    </span>
+                                    {isMobile && <i className="bi bi-chevron-right fa-chev"></i>}
+                                </button>
+                            );
+                        })}
+                    </div>
+                );
+            })}
+            {groupedModuls.length === 0 && (
+                <div className="fa-empty"><i className="bi bi-search"></i><p>Tidak ada fitur yang cocok.</p></div>
+            )}
+        </div>
+    );
+
     return (
-        <div className="fa-clean-page">
-            {gagalMuat.size > 0 && <div role="alert" className="fa-load-error">
-                Sebagian pengaturan gagal dimuat. Kartu yang bermasalah dikunci agar izin tersimpan tetap aman.
-                <button type="button" disabled={!!savingKey} onClick={async () => {
+        <div className="fa-page">
+            {gagalMuat.size > 0 && <div role="alert" className="fa-alert">
+                <span>Sebagian pengaturan gagal dimuat. Fitur yang bermasalah dikunci agar izin tersimpan tetap aman.</span>
+                <button type="button" className="fa-link" disabled={!!savingKey} onClick={async () => {
                     if (dirty && !(await Swal.fire({ title: 'Muat ulang pengaturan?', text: 'Perubahan yang belum disimpan akan dibatalkan.', icon: 'warning', showCancelButton: true, confirmButtonText: 'Muat ulang', cancelButtonText: 'Batal' })).isConfirmed) return;
                     void muatSemua();
                 }}>Coba lagi</button>
             </div>}
-            {/* ──── HEADER ──── */}
-            <div className="fa-header-bar">
-                <div className="fa-title-group">
-                    <i className="bi bi-sliders2"></i>
-                    <div>
-                        <h2>Hak Akses Fitur</h2>
-                        <p className="fa-subtitle">Pilih halaman, lalu atur role atau pengguna yang boleh mengelola fiturnya.</p>
-                    </div>
-                </div>
-            </div>
 
             <FilterToolbar>
-                <FilterSearch
-                    value={search}
-                    onChange={setSearch}
-                    placeholder="Cari modul..."
-                />
+                <FilterSearch value={search} onChange={setSearch} placeholder="Cari fitur, role, atau nama pengguna" />
                 <FilterSelect
                     label="Grup Halaman"
                     icon="grid"
                     value={filterGrup ?? 'all'}
                     onChange={value => setFilterGrup(value === 'all' ? null : value)}
-                    options={[
-                        { value: 'all', label: 'Semua Grup' },
-                        ...allGroups.map(grup => ({ value: grup, label: grup })),
-                    ]}
+                    options={[{ value: 'all', label: 'Semua Grup' }, ...allGroups.map(grup => ({ value: grup, label: grup }))]}
                 />
             </FilterToolbar>
 
-            <div className="fa-guide" role="status">
-                <span>{totalFiltered} fitur ditampilkan · {Object.entries(konfig).filter(([key, cfg]) => savedSnapshots[key] !== configSnapshot(cfg)).length} perubahan belum disimpan.</span>
-                <button type="button" className="fa-edit-btn" aria-pressed={dirtyOnly} onClick={() => { setDirtyOnly(!dirtyOnly); if (!dirtyOnly) setFilterGrup(null); }}>{dirtyOnly ? 'Tampilkan semua' : 'Lihat perubahan'}</button>
+            <div className="fa-bar">
+                <div className="fa-filterChips" role="group" aria-label="Saring status">
+                    {statusChips.map(c => (
+                        <button key={c.key} type="button" className={`fa-fchip ${statusFilter === c.key ? 'isOn' : ''}`} aria-pressed={statusFilter === c.key} onClick={() => setStatusFilter(c.key)}>
+                            {c.label}{c.count ? <span className="fa-fcount">{c.count}</span> : null}
+                        </button>
+                    ))}
+                </div>
+                <span className="fa-muted fa-hint"><i className="bi bi-info-circle"></i> Mengatur tindakan di dalam halaman. Akses membuka halaman diatur di tab Akses Halaman.</span>
             </div>
-            <p className="fa-note">ADMIN selalu memiliki akses penuh. Hak akses fitur mengatur tindakan di dalam halaman; akses membuka halaman tetap diatur pada tab Akses Halaman.</p>
 
-            {/* ──── GROUPED MODULES ──── */}
-            {groupedModuls.length === 0 && (
-                <div className="fa-empty">
-                    <i className="bi bi-search"></i>
-                    <p>Tidak ada modul yang cocok dengan pencarian.</p>
+            {isMobile ? (
+                <div className="fa-card">{daftar}</div>
+            ) : (
+                <div className="fa-card fa-split">
+                    <div className="fa-rail">{daftar}</div>
+                    {visibleModuls.length > 0 ? (
+                        <div className="fa-panel">
+                            <div className="fa-panelHead">
+                                <i className={`bi ${selected.ikon} fa-panelIcon`}></i>
+                                <div>
+                                    <h3 className="fa-panelTitle">{selected.judul}</h3>
+                                    <p className="fa-muted">{selected.keterangan}</p>
+                                </div>
+                            </div>
+                            {renderDetail(selected)}
+                            <div className={`fa-saveBar ${ringkas(selected).berubah ? 'isDirty' : ''}`}>{tombolSimpan(selected)}</div>
+                        </div>
+                    ) : <div className="fa-panel fa-empty"><p>Pilih fitur di kiri.</p></div>}
                 </div>
             )}
 
-            {groupedModuls.map(([grup, items]) => {
-                const isCollapsed = collapsedGroups.has(grup);
-                return (
-                    <div className="fa-group" key={grup}>
-                        <button
-                            type="button"
-                            className="fa-group-header"
-                            aria-expanded={!isCollapsed}
-                            onClick={() => toggleGroup(grup)}
-                        >
-                            <div className="fa-group-left">
-                                <i className={`bi ${GRUP_IKON[grup] || 'bi-folder-fill'}`}></i>
-                                <span className="fa-group-name">{grup}</span>
-                                <span className="fa-group-badge">{items.length}</span>
-                            </div>
-                            <i className={`bi ${isCollapsed ? 'bi-chevron-down' : 'bi-chevron-up'} fa-group-chevron`}></i>
-                        </button>
-
-                        {!isCollapsed && (
-                            <div className="fa-group-body">
-                                {items.map(m => {
-                                    const cfg = konfig[m.settingKey] ?? KONFIG_AWAL;
-                                    const rolesToExclude = [...ROLE_ADMIN, ...(m.peranBawaan || [])];
-                                    const roleTerpilih = cfg.allowedRoles.filter(r => !rolesToExclude.includes(String(r).toUpperCase()));
-                                    const filteredRoleOptions = roleOptions.filter(opt => !(m.peranBawaan || []).includes(String(opt.value).toUpperCase()));
-                                    const userTerpilih = cfg.allowedUsers.map(u => String(u.id));
-                                    const sedangSimpan = savingKey === m.settingKey;
-                                    const berubah = savedSnapshots[m.settingKey] !== configSnapshot(cfg);
-                                    const sedangEdit = editingKey === m.settingKey;
-                                    const gagal = gagalMuat.has(m.settingKey);
-                                    const sourceKey = ['jurnal_input_access_config', 'jurnal_review_banding_access_config', 'jurnal_generate_access_config'].includes(m.settingKey) ? 'jurnal_access_config' : ['informasi_akademik_access_config', 'informasi_keasramaan_access_config', 'informasi_kesiswaan_access_config', 'informasi_umum_access_config'].includes(m.settingKey) ? 'informasi_access_config' : null;
-                                    const sourceCfg = sourceKey ? konfig[sourceKey] : null;
-                                    const inherited = sourceCfg ? [...sourceCfg.allowedRoles.filter(r => !ROLE_ADMIN.includes(r.toUpperCase())), ...sourceCfg.allowedUsers.map(u => u.nama)] : [];
-
-                                    return (
-                                        <div className="fa-card" key={m.settingKey}>
-                                            <div className="fa-card-head">
-                                                <div className="fa-head-info">
-                                                    <div>
-                                                        <h3>{m.judul}{berubah && <span className="fa-dirty-badge">Belum disimpan</span>}</h3>
-                                                        <p className="fa-card-description">{m.keterangan}</p>
-                                                        <p className="fa-note">{roleTerpilih.length} role tambahan · {userTerpilih.length} pengguna khusus{cfg.revokedUsers?.length ? ` · ${cfg.revokedUsers.length} pengecualian` : ''}{gagal ? ' · Gagal dimuat' : ''}</p>
-                                                    </div>
-                                                </div>
-                                                <button type="button" className="fa-edit-btn" disabled={!!savingKey} aria-expanded={sedangEdit} onClick={() => setEditingKey(sedangEdit ? null : m.settingKey)}>{sedangEdit ? 'Tutup' : 'Atur akses'}</button>
-                                            </div>
-
-                                            {sedangEdit && <>
-                                            <div className="fa-card-body">
-                                                {gagal && <p role="alert" className="fa-load-error">Konfigurasi kartu ini belum berhasil dimuat. Gunakan Coba lagi sebelum mengubah izin.</p>}
-                                                {cfg.legacyPending && <p className="fa-load-error">Penunjukan lama turut dimuat. Simpan kartu ini untuk menyelaraskan penunjukan tersebut dengan izin server.</p>}
-                                                {['jurnal_access_config', 'informasi_access_config'].includes(m.settingKey) && <p className="fa-note">{m.keterangan}</p>}
-                                                <p className="fa-note">
-                                                    {m.peranBawaan && m.peranBawaan.length > 0
-                                                        ? `ADMIN dan ${m.peranBawaan.join(', ')} memiliki hak akses bawaan.`
-                                                        : 'ADMIN selalu punya akses penuh.'}
-                                                </p>
-                                                {sourceKey && <p className="fa-note">Akses umum dari kartu {sourceKey === 'jurnal_access_config' ? 'Pengelola Jurnal (semua fitur)' : 'Pengelola Semua Folder'} juga berlaku{inherited.length ? `: ${inherited.join(', ')}.` : '. Belum ada penunjukan tambahan.'}</p>}
-
-                                                <div className="fa-fields-row">
-                                                    <div className="fa-inline-field">
-                                                        <SearchableSelect
-                                                            label="Tambahkan akses berdasarkan role"
-                                                            options={filteredRoleOptions}
-                                                            value={roleTerpilih}
-                                                            onChange={v => ubahRole(m, v)}
-                                                            placeholder="Cari atau Pilih Role..."
-                                                            itemLabel="role"
-                                                            multiple={true}
-                                                            disabled={gagal || !!savingKey}
-                                                        />
-                                                    </div>
-
-                                                    <div className="fa-inline-field">
-                                                        <SearchableSelect
-                                                            label="Atau pilih pengguna tertentu"
-                                                            options={userOptions}
-                                                            value={userTerpilih}
-                                                            onChange={v => ubahUser(m.settingKey, v)}
-                                                            placeholder="Cari atau Pilih Pengguna..."
-                                                            itemLabel="pengguna"
-                                                            multiple={true}
-                                                            disabled={gagal || !!savingKey}
-                                                        />
-                                                    </div>
-                                                </div>
-                                                {m.isCapability && <SearchableSelect label="Pengguna dikecualikan" options={userOptions} value={(cfg.revokedUsers || []).map(u => String(u.id))} onChange={v => ubahUser(m.settingKey, v, true)} placeholder="Pilih pengguna yang tidak menerima izin dari role" itemLabel="pengguna" multiple disabled={gagal || !!savingKey} />}
-                                                {m.isCapability && <p className="fa-note">Pengecualian mengalahkan izin role. ADMIN tetap memiliki akses penuh.</p>}
-                                            </div>
-
-                                            <div className="fa-card-foot">
-                                                <button
-                                                    type="button"
-                                                    className="fa-btn-submit"
-                                                    onClick={() => simpan(m)}
-                                                    disabled={!!savingKey || gagal || (!berubah && !cfg.legacyPending)}
-                                                >
-                                                    {sedangSimpan ? (
-                                                        <>
-                                                            <span className="fa-spin"></span>
-                                                            Menyimpan...
-                                                        </>
-                                                    ) : (
-                                                        <>
-                                                            <i className="bi bi-check2-circle"></i>
-                                                            Simpan
-                                                        </>
-                                                    )}
-                                                </button>
-                                            </div>
-                                            </>}
-                                        </div>
-                                    );
-                                })}
-                            </div>
-                        )}
-                    </div>
-                );
-            })}
+            {isMobile && sheetModul && (
+                <MobileSheet
+                    title={sheetModul.judul}
+                    subtitle={sheetModul.grup}
+                    onClose={() => setSheetKey(null)}
+                    full
+                    footer={<div className="fa-sheetFoot">{tombolSimpan(sheetModul)}</div>}
+                >
+                    <p className="fa-muted fa-sheetDesc">{sheetModul.keterangan}</p>
+                    {renderDetail(sheetModul)}
+                </MobileSheet>
+            )}
 
             <style jsx>{`
-                .fa-guide { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; color: var(--n-muted); font-size: .85rem; }
-                .fa-edit-btn { border: 1px solid var(--n-border); border-radius: 10px; padding: 8px 12px; background: var(--n-card); color: var(--n-primary); font: inherit; cursor: pointer; flex-shrink: 0; }
-                .fa-edit-btn:disabled { opacity: .5; cursor: not-allowed; }
-                .fa-card-description { margin: 6px 0; color: var(--n-muted); font-size: .82rem; line-height: 1.5; }
-                .fa-dirty-badge { display: inline-block; margin-left: 8px; color: var(--n-primary); font-size: .72rem; font-weight: 500; }
-                @media (max-width: 600px) { .fa-card-head { flex-direction: column; gap: 10px; } }
+                .fa-page { display: flex; flex-direction: column; gap: 10px; }
+                .fa-muted { color: var(--n-muted, #64748b); font-size: 0.78rem; margin: 0; }
+                .fa-card { background: var(--n-card, #fff); border: 1px solid var(--n-border, #e2e8f0); border-radius: 14px; overflow: hidden; }
+                .fa-split { display: grid; grid-template-columns: 300px minmax(0, 1fr); min-height: 540px; }
+                .fa-rail { border-right: 1px solid var(--n-border, #e2e8f0); max-height: 72vh; overflow-y: auto; }
 
-                .fa-clean-page {
-                    display: flex;
-                    flex-direction: column;
-                    gap: 12px;
-                }
-                .fa-load-error { padding: 12px; border: 1px solid #f59e0b; border-radius: 10px; background: #fffbeb; color: #92400e; font-size: .8rem; }
-                .fa-load-error button { margin-left: 12px; text-decoration: underline; }
+                .fa-alert { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 12px; border-radius: 10px; background: rgba(239, 68, 68, .08); color: #b91c1c; font-size: 0.8rem; margin: 0; }
+                .fa-alert--warn { background: rgba(245, 158, 11, .12); color: #b45309; }
+                .fa-link { border: 0; background: transparent; color: var(--n-primary, #1d6bf3); font: inherit; font-size: 0.8rem; cursor: pointer; padding: 0; white-space: nowrap; }
+                .fa-link:hover { text-decoration: underline; }
+                .fa-link:disabled { opacity: .5; cursor: not-allowed; }
 
-                /* ─── HEADER ─── */
-                .fa-header-bar {
-                    display: flex;
-                    align-items: center;
-                    justify-content: space-between;
-                    padding: 14px 18px;
-                    background: var(--n-card, #ffffff);
-                    border: 1px solid var(--n-border, #e2e8f0);
-                    border-radius: 12px;
-                }
-                .fa-title-group {
-                    display: flex;
-                    align-items: center;
-                    gap: 12px;
-                }
-                .fa-title-group i {
-                    font-size: 1.3rem;
-                    color: var(--n-primary, #3b82f6);
-                }
-                .fa-title-group h2 {
-                    margin: 0;
-                    font-size: 1rem;
-                    font-weight: 700;
-                    color: var(--n-ink, #0f172a);
-                }
-                .fa-subtitle {
-                    margin: 2px 0 0;
-                    font-size: 0.78rem;
-                    color: var(--n-muted, #64748b);
-                }
+                .fa-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+                .fa-filterChips { display: flex; gap: 6px; flex-wrap: wrap; }
+                .fa-fchip { border: 1px solid var(--n-border, #e2e8f0); background: var(--n-card, #fff); color: var(--n-muted, #475569); border-radius: 999px; padding: 4px 11px; font: inherit; font-size: 0.75rem; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; }
+                .fa-fchip.isOn { background: var(--n-soft, #e8f1ff); border-color: transparent; color: var(--n-primary, #1d6bf3); font-weight: 600; }
+                .fa-fcount { font-size: 0.68rem; }
+                .fa-hint { display: inline-flex; gap: 6px; align-items: center; }
 
-                /* ─── EMPTY STATE ─── */
-                .fa-empty {
-                    text-align: center;
-                    padding: 48px 20px;
-                    color: var(--n-muted, #94a3b8);
-                }
-                .fa-empty i {
-                    font-size: 2rem;
-                    display: block;
-                    margin-bottom: 10px;
-                }
-                .fa-empty p {
-                    margin: 0;
-                    font-size: 0.9rem;
-                }
+                .fa-group + .fa-group { border-top: 1px solid var(--n-border, #e2e8f0); }
+                .fa-groupHead { width: 100%; display: flex; align-items: center; gap: 8px; padding: 9px 12px; border: 0; background: var(--n-bg, #f8fafc); font: inherit; cursor: pointer; text-align: left; color: var(--n-ink, #0f172a); position: sticky; top: 0; z-index: 1; }
+                .fa-groupIcon { color: var(--n-primary, #1d6bf3); font-size: 0.82rem; }
+                .fa-groupName { font-size: 0.8rem; font-weight: 700; flex: 1; min-width: 0; }
+                .fa-count { font-size: 0.72rem; color: var(--n-muted, #64748b); }
+                .fa-chev { color: var(--n-muted, #94a3b8); font-size: 0.75rem; }
+                .fa-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #f59e0b; margin-left: 6px; flex-shrink: 0; }
 
-                /* ─── GROUP ─── */
-                .fa-group {
-                    border: 1px solid var(--n-border, #e2e8f0);
-                    border-radius: 14px;
-                    overflow: visible;
-                    background: var(--n-card, #ffffff);
-                }
-                .fa-group-header {
-                    display: flex;
-                    align-items: center;
-                    justify-content: space-between;
-                    width: 100%;
-                    padding: 14px 18px;
-                    background: var(--n-soft, #f8fafc);
-                    border: none;
-                    border-bottom: 1px solid var(--n-border, #e2e8f0);
-                    cursor: pointer;
-                    transition: background 0.15s;
-                    font-family: inherit;
-                    border-radius: 13px 13px 0 0;
-                }
-                .fa-group-header[aria-expanded='false'] { border-radius: 13px; border-bottom: none; }
-                .fa-group-header:hover {
-                    background: #eef4ff;
-                }
-                .fa-group-left {
-                    display: flex;
-                    align-items: center;
-                    gap: 10px;
-                }
-                .fa-group-left i {
-                    font-size: 1.1rem;
-                    color: var(--n-primary, #3b82f6);
-                }
-                .fa-group-name {
-                    font-size: 0.92rem;
-                    font-weight: 700;
-                    color: var(--n-ink, #0f172a);
-                }
-                .fa-group-badge {
-                    display: inline-flex;
-                    align-items: center;
-                    justify-content: center;
-                    min-width: 22px;
-                    height: 22px;
-                    padding: 0 7px;
-                    border-radius: 12px;
-                    background: var(--n-primary, #3b82f6);
-                    color: #fff;
-                    font-size: 0.72rem;
-                    font-weight: 700;
-                }
-                .fa-group-chevron {
-                    font-size: 0.8rem;
-                    color: var(--n-muted, #94a3b8);
-                    transition: transform 0.2s;
-                }
-                .fa-group-body {
-                    display: flex;
-                    flex-direction: column;
-                    gap: 0;
-                }
+                .fa-item { width: 100%; display: flex; align-items: center; gap: 8px; text-align: left; padding: 9px 12px 9px 34px; border: 0; border-top: 1px solid var(--n-border, #f1f5f9); border-left: 3px solid transparent; background: transparent; font: inherit; cursor: pointer; color: var(--n-ink, #0f172a); }
+                .fa-item:hover { background: var(--n-soft, #f6f9ff); }
+                .fa-item.isActive { background: var(--n-soft, #e8f1ff); border-left-color: var(--n-primary, #1d6bf3); }
+                .fa-item.isActive .fa-itemTitle { color: var(--n-primary, #1d6bf3); }
+                .fa-itemText { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+                .fa-itemTitle { font-size: 0.83rem; font-weight: 600; display: inline-flex; align-items: center; }
+                .fa-itemMeta { font-size: 0.72rem; color: var(--n-muted, #64748b); }
+                .fa-itemMeta.isExtra { color: var(--n-primary, #1d6bf3); }
+                .fa-itemMeta.isErr { color: #b91c1c; }
 
-                /* ─── CARD ─── */
-                .fa-card {
-                    border-bottom: 1px solid var(--n-border, #e2e8f0);
-                }
-                .fa-card:last-child {
-                    border-bottom: none;
-                }
-                .fa-card-head {
-                    display: flex;
-                    align-items: flex-start;
-                    justify-content: space-between;
-                    padding: 16px 20px;
-                }
-                .fa-head-info {
-                    display: flex;
-                    align-items: flex-start;
-                    gap: 12px;
-                }
-                .fa-head-info > i {
-                    font-size: 1.1rem;
-                    color: var(--n-primary, #3b82f6);
-                    margin-top: 2px;
-                    flex-shrink: 0;
-                }
-                .fa-head-info h3 {
-                    margin: 0;
-                    font-size: 0.9rem;
-                    font-weight: 700;
-                    color: var(--n-ink, #0f172a);
-                }
-                .fa-card-body {
-                    padding: 12px 20px 16px;
-                    display: flex;
-                    flex-direction: column;
-                    gap: 10px;
-                }
+                .fa-panel { display: flex; flex-direction: column; min-width: 0; }
+                .fa-panelHead { display: flex; gap: 12px; align-items: flex-start; padding: 14px 16px 10px; }
+                .fa-panelIcon { font-size: 1.1rem; color: var(--n-primary, #1d6bf3); background: var(--n-soft, #e8f1ff); border-radius: 10px; width: 36px; height: 36px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+                .fa-panelTitle { margin: 0 0 2px; font-size: 1rem; font-weight: 700; color: var(--n-ink, #0f172a); }
 
-                .fa-note {
-                    margin: 0;
-                    font-size: 0.76rem;
-                    color: var(--n-muted, #94a3b8);
-                    line-height: 1.4;
-                    font-style: italic;
-                }
+                .fa-detail { flex: 1; display: flex; flex-direction: column; }
+                .fa-detail > .fa-alert { margin: 0 16px 10px; }
+                .fa-sec { padding: 11px 16px; border-top: 1px solid var(--n-border, #eef2f7); display: flex; flex-direction: column; gap: 8px; }
+                .fa-secTitle { margin: 0; font-size: 0.76rem; font-weight: 600; color: var(--n-muted, #475569); display: flex; align-items: center; gap: 6px; }
+                .fa-secTitle--danger { color: #b91c1c; }
+                .fa-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+                .fa-chip { display: inline-flex; align-items: center; gap: 4px; font-size: 0.75rem; border-radius: 999px; padding: 3px 10px; }
+                .fa-chip button { border: 0; background: transparent; color: inherit; padding: 0; margin-right: -4px; cursor: pointer; display: inline-flex; font-size: 0.9rem; line-height: 1; }
+                .fa-chip button:disabled { cursor: not-allowed; opacity: .5; }
+                .fa-chip--lock { background: var(--n-bg, #f1f5f9); color: var(--n-muted, #475569); }
+                .fa-chip--on { background: var(--n-soft, #e8f1ff); color: var(--n-primary, #1d6bf3); }
+                .fa-chip--off { background: rgba(239, 68, 68, .1); color: #b91c1c; }
 
-                .fa-fields-row {
-                    display: grid;
-                    grid-template-columns: 1fr 1fr;
-                    gap: 14px;
-                }
-                @media (max-width: 768px) {
-                    .fa-fields-row {
-                        grid-template-columns: 1fr;
-                    }
-                }
+                .fa-saveBar { position: sticky; bottom: 0; display: flex; align-items: center; gap: 12px; padding: 9px 16px; border-top: 1px solid var(--n-border, #e2e8f0); background: var(--n-card, #fff); }
+                .fa-saveBar.isDirty { background: var(--n-soft, #e8f1ff); }
+                .fa-saveText { flex: 1; font-size: 0.8rem; color: var(--n-muted, #64748b); }
+                .fa-saveBar.isDirty .fa-saveText { color: var(--n-primary, #1d6bf3); font-weight: 600; }
+                .fa-sheetFoot { display: flex; align-items: center; gap: 10px; width: 100%; }
+                .fa-sheetDesc { padding: 0 16px 10px; }
 
-                .fa-inline-field {
-                    width: 100%;
-                }
+                .fa-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 40px 16px; color: var(--n-muted, #64748b); font-size: 0.84rem; }
+                .fa-empty p { margin: 0; }
 
-                /* ─── FOOTER ─── */
-                .fa-card-foot {
-                    display: flex;
-                    justify-content: flex-end;
-                    padding: 0 20px 14px;
-                }
-                .fa-btn-submit {
-                    display: flex;
-                    align-items: center;
-                    gap: 6px;
-                    padding: 7px 18px;
-                    background: var(--n-primary, #3b82f6);
-                    color: white;
-                    border: none;
-                    border-radius: 8px;
-                    font-size: 0.82rem;
-                    font-weight: 700;
-                    cursor: pointer;
-                    transition: all 0.2s;
-                    font-family: inherit;
-                }
-                .fa-btn-submit:hover:not(:disabled) {
-                    filter: brightness(1.08);
-                    transform: translateY(-1px);
-                }
-                .fa-btn-submit:disabled {
-                    opacity: 0.6;
-                    cursor: not-allowed;
-                }
-
-                .fa-spin {
-                    width: 14px;
-                    height: 14px;
-                    border: 2px solid rgba(255,255,255,0.3);
-                    border-top-color: white;
-                    border-radius: 50%;
-                    animation: faSpin 0.75s linear infinite;
-                    display: inline-block;
-                }
-                @keyframes faSpin { to { transform: rotate(360deg); } }
-
-                /* ─── DARK MODE ─── */
-                :global(.dark) .fa-header-bar,
-                :global(.dark) .fa-group {
-                    background: #0b1329 !important;
-                    border-color: rgba(59, 130, 246, 0.25) !important;
-                }
-                :global(.dark) .fa-group-header {
-                    background: rgba(59, 130, 246, 0.08) !important;
-                    border-color: rgba(59, 130, 246, 0.2) !important;
-                }
-                :global(.dark) .fa-group-header:hover {
-                    background: rgba(59, 130, 246, 0.14) !important;
-                }
-                :global(.dark) .fa-card {
-                    border-color: rgba(59, 130, 246, 0.15) !important;
-                }
-                :global(.dark) .fa-title-group h2,
-                :global(.dark) .fa-group-name,
-                :global(.dark) .fa-head-info h3 {
-                    color: #f1f5f9 !important;
-                }
-                :global(.dark) .fa-btn-submit {
-                    background: #1a73e8 !important;
-                    border: 1.5px solid #3b82f6 !important;
-                    color: #ffffff !important;
+                @media (max-width: 1023.98px) {
+                    .fa-hint { display: none; }
+                    .fa-filterChips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; width: 100%; }
+                    .fa-item { padding: 12px 12px 12px 34px; }
+                    .fa-sec { padding: 11px 16px; }
+                    .fa-saveText { font-size: 0.74rem; }
                 }
             `}</style>
         </div>

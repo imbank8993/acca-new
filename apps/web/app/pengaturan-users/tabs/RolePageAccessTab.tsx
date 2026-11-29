@@ -1,8 +1,24 @@
 'use client'
 
+/**
+ * Tab "Akses Halaman" — halaman apa saja yang muncul (dan boleh dibuka) per role.
+ *
+ * Tata letak:
+ *  - Desktop: dua panel. Kiri daftar role (jumlah user + jumlah halaman), kanan
+ *    daftar halaman per kelompok dengan sakelar. Bilah simpan menempel di bawah.
+ *  - Mobile: dua langkah — pilih role, lalu atur halaman (tombol kembali).
+ *  - Mode "Per halaman": ringkasan baca-saja, satu halaman dibuka oleh role apa
+ *    saja. Diambil dari peta semua role (`GET /api/admin/role-pages` tanpa
+ *    parameter), jadi tidak butuh endpoint baru.
+ *
+ * Pengaturan tema dan tampilan Grup/Rata sidebar tetap disimpan bersama akses
+ * halaman (satu PUT), tetapi dipindah ke modal "Tema dan sidebar" supaya bilah
+ * utama hanya berisi hal yang paling sering diubah.
+ */
+
 import { useState, useEffect, useMemo } from 'react'
 import Swal from 'sweetalert2'
-import Select, { type StylesConfig, type SingleValue, type MultiValue } from 'react-select'
+import Select, { type StylesConfig, type MultiValue } from 'react-select'
 import { MENU_GROUPS, PAGE_LABELS, type MenuGroupDef } from '@/lib/sidebar-menu'
 import { formatRoleDisplay } from '@/lib/auth'
 import { canAccessPage } from '@/lib/page-requirements'
@@ -10,6 +26,7 @@ import Button from '@/components/ui/Button'
 import { Modal, ModalHeader, ModalBody, ModalFooter } from '@/components/ui/Modal'
 import { useModalBlur } from '@/components/ModalBlurProvider'
 import { Spinner } from '@/components/ui/Spinner'
+import { useIsMobile } from '@/hooks/use-breakpoint'
 import type { ThemeMode } from '@/lib/theme-roles'
 
 const ADMIN_ROLES = new Set(['ADMIN', 'ADMINISTRATOR'])
@@ -28,29 +45,48 @@ interface UserItem {
 interface RoleSelectOption {
   value: string
   label: string
-  count?: number
-  mode?: ThemeMode
 }
 
+type PageFilter = 'all' | 'on' | 'warn' | 'changed'
+type ViewMode = 'role' | 'page'
+
+const THEME_OPTIONS: { mode: ThemeMode; label: string; icon: string; hint: string }[] = [
+  { mode: 'ALL', label: 'Semua', icon: 'bi-circle-half', hint: 'User bebas memilih tema terang / gelap' },
+  { mode: 'LIGHT', label: 'Terang', icon: 'bi-sun', hint: 'Kunci ke mode terang' },
+  { mode: 'DARK', label: 'Gelap', icon: 'bi-moon-stars', hint: 'Kunci ke mode gelap' },
+]
+
 export default function RolePageAccessTab({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => void } = {}) {
+  const isMobile = useIsMobile()
   const [roles, setRoles] = useState<string[]>([])
   const [users, setUsers] = useState<UserItem[]>([])
   const [selectedRole, setSelectedRole] = useState<string>('')
   const [pageIds, setPageIds] = useState<Set<string>>(new Set())
   const [flatGroups, setFlatGroups] = useState<Set<string>>(new Set())
   const [initial, setInitial] = useState<string>('') // serialized snapshot to detect changes
+  const [initialPages, setInitialPages] = useState<Set<string>>(new Set())
   const [loading, setLoading] = useState(true)
   const [loadedRole, setLoadedRole] = useState('')
   const [themeReady, setThemeReady] = useState(false)
   const [setupError, setSetupError] = useState('')
   const [saving, setSaving] = useState(false)
   const [pageSearch, setPageSearch] = useState('')
+  const [roleSearch, setRoleSearch] = useState('')
+  const [pageFilter, setPageFilter] = useState<PageFilter>('all')
+  const [viewMode, setViewMode] = useState<ViewMode>('role')
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
+  // Mobile: langkah 1 daftar role, langkah 2 daftar halaman role terpilih.
+  const [mobileStep, setMobileStep] = useState<'roles' | 'pages'>('roles')
+
+  // Peta semua role → halaman (untuk jumlah di daftar role & mode "Per halaman").
+  const [allRolePages, setAllRolePages] = useState<Record<string, string[]>>({})
+  const [allFlatGroups, setAllFlatGroups] = useState<Record<string, string[]>>({})
 
   // Role Theme Mode Map (Role -> 'ALL' | 'LIGHT' | 'DARK')
   const [roleThemeMap, setRoleThemeMap] = useState<Record<string, ThemeMode>>({})
   const [initialRoleThemeMap, setInitialRoleThemeMap] = useState<Record<string, ThemeMode>>({})
 
-  // Bulk theme modal states
+  const [showSettings, setShowSettings] = useState(false)
   const [showBulkModal, setShowBulkModal] = useState(false)
   const [bulkTargetMode, setBulkTargetMode] = useState<ThemeMode>('ALL')
   const [bulkSelectedRoles, setBulkSelectedRoles] = useState<string[]>([])
@@ -59,8 +95,8 @@ export default function RolePageAccessTab({ onDirtyChange }: { onDirtyChange?: (
   const { registerModal } = useModalBlur()
 
   useEffect(() => {
-    if (showBulkModal) return registerModal()
-  }, [showBulkModal, registerModal])
+    if (showBulkModal || showSettings) return registerModal()
+  }, [showBulkModal, showSettings, registerModal])
 
   // Shared menu structure + label overrides from "Susun Menu" (keeps both tabs in sync).
   const [groups, setGroups] = useState<MenuGroupDef[]>(MENU_GROUPS)
@@ -71,12 +107,10 @@ export default function RolePageAccessTab({ onDirtyChange }: { onDirtyChange?: (
       .then(r => r.json())
       .then(d => {
         if (!d?.ok || !Array.isArray(d.data)) throw new Error('Daftar role gagal dimuat')
-        if (d.ok) {
-          const names: string[] = (d.data || []).map((r: { name?: string }) => r.name || '').filter(Boolean)
-          setRoles(names)
-          if (!selectedRole && names.length) setSelectedRole(names.includes('GURU') ? 'GURU' : names[0])
-          if (!names.length) { setSetupError('Belum ada role yang dapat diatur.'); setLoading(false) }
-        }
+        const names: string[] = (d.data || []).map((r: { name?: string }) => r.name || '').filter(Boolean)
+        setRoles(names)
+        if (!selectedRole && names.length) setSelectedRole(names.includes('GURU') ? 'GURU' : names[0])
+        if (!names.length) { setSetupError('Belum ada role yang dapat diatur.'); setLoading(false) }
       })
       .catch(() => { setSetupError('Daftar role gagal dimuat. Muat ulang halaman.'); setLoading(false) })
 
@@ -93,7 +127,15 @@ export default function RolePageAccessTab({ onDirtyChange }: { onDirtyChange?: (
       })
       .catch(() => {})
 
-    // Fetch theme preferences for each role
+    // Peta semua role — hanya untuk ringkasan; kegagalan tidak mengunci penyimpanan.
+    fetch('/api/admin/role-pages')
+      .then(r => r.json())
+      .then(d => {
+        if (d?.ok && d.map && typeof d.map === 'object') setAllRolePages(d.map)
+        if (d?.ok && d.flatMap && typeof d.flatMap === 'object') setAllFlatGroups(d.flatMap)
+      })
+      .catch(() => {})
+
     fetch('/api/admin/role-theme')
       .then(r => r.json())
       .then(d => {
@@ -130,6 +172,7 @@ export default function RolePageAccessTab({ onDirtyChange }: { onDirtyChange?: (
         setPageIds(p)
         setFlatGroups(f)
         setInitial(snapshot(p, f))
+        setInitialPages(new Set(p))
         setLoadedRole(selectedRole)
       })
       .catch(() => { if (!cancelled) setGagalMuatAkses(true) })
@@ -161,14 +204,54 @@ export default function RolePageAccessTab({ onDirtyChange }: { onDirtyChange?: (
   )
   useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange])
 
+  // Jumlah perubahan yang terlihat di bilah simpan.
+  const changedPages = useMemo(() => {
+    const out = new Set<string>()
+    pageIds.forEach(p => { if (!initialPages.has(p)) out.add(p) })
+    initialPages.forEach(p => { if (!pageIds.has(p)) out.add(p) })
+    return out
+  }, [pageIds, initialPages])
+  const initialFlat = useMemo(() => {
+    try { return new Set<string>((JSON.parse(initial || '{}').f as string[]) || []) } catch { return new Set<string>() }
+  }, [initial])
+  const flatChangeCount = useMemo(() => {
+    let n = 0
+    flatGroups.forEach(g => { if (!initialFlat.has(g)) n++ })
+    initialFlat.forEach(g => { if (!flatGroups.has(g)) n++ })
+    return n
+  }, [flatGroups, initialFlat])
+  const changeCount = changedPages.size + flatChangeCount + (isThemeDirty ? 1 : 0)
+
+  const discard = () => {
+    try {
+      const s = JSON.parse(initial || '{}') as { p?: string[]; f?: string[] }
+      setPageIds(new Set(s.p || []))
+      setFlatGroups(new Set(s.f || []))
+    } catch { /* snapshot selalu JSON valid */ }
+    setRoleThemeMap(prev => ({ ...prev, [selectedRole.toUpperCase()]: initialRoleThemeMap[selectedRole.toUpperCase()] || 'LIGHT' }))
+  }
+
   const changeRole = async (role: string) => {
-    if (role === selectedRole || saving || bulkSaving) return
+    if (saving || bulkSaving) return
+    if (role === selectedRole) { setMobileStep('pages'); return }
     if (dirty) {
       const answer = await Swal.fire({ title: 'Beralih role?', text: 'Perubahan pada role ini belum disimpan dan akan dibatalkan.', icon: 'warning', showCancelButton: true, confirmButtonText: 'Beralih', cancelButtonText: 'Tetap di sini' })
       if (!answer.isConfirmed) return
       setRoleThemeMap(prev => ({ ...prev, [selectedRole]: initialRoleThemeMap[selectedRole] || 'LIGHT' }))
     }
     setSelectedRole(role)
+    setPageFilter('all')
+    setMobileStep('pages')
+    setViewMode('role')
+  }
+
+  const backToRoles = async () => {
+    if (dirty) {
+      const answer = await Swal.fire({ title: 'Kembali ke daftar role?', text: 'Perubahan pada role ini belum disimpan dan akan dibatalkan.', icon: 'warning', showCancelButton: true, confirmButtonText: 'Batalkan perubahan', cancelButtonText: 'Tetap di sini' })
+      if (!answer.isConfirmed) return
+      discard()
+    }
+    setMobileStep('roles')
   }
 
   const roleLacksAccess = (pageId: string) =>
@@ -179,8 +262,10 @@ export default function RolePageAccessTab({ onDirtyChange }: { onDirtyChange?: (
     [pageIds, selectedRole]
   )
 
+  const editable = !loading && !saving && !bulkSaving && loadedRole === selectedRole && !gagalMuatAkses
+
   const togglePage = (id: string) => {
-    if (loading || saving || loadedRole !== selectedRole) return
+    if (!editable) return
     setPageIds(prev => {
       const next = new Set(prev)
       if (next.has(id)) next.delete(id); else next.add(id)
@@ -189,7 +274,7 @@ export default function RolePageAccessTab({ onDirtyChange }: { onDirtyChange?: (
   }
 
   const toggleGroup = (groupPages: string[], allOn: boolean) => {
-    if (loading || saving || loadedRole !== selectedRole) return
+    if (!editable) return
     setPageIds(prev => {
       const next = new Set(prev)
       groupPages.forEach(p => { if (allOn) next.delete(p); else next.add(p) })
@@ -198,7 +283,7 @@ export default function RolePageAccessTab({ onDirtyChange }: { onDirtyChange?: (
   }
 
   const toggleFlat = (groupKey: string) => {
-    if (loading || saving || loadedRole !== selectedRole) return
+    if (!editable) return
     setFlatGroups(prev => {
       const next = new Set(prev)
       if (next.has(groupKey)) next.delete(groupKey); else next.add(groupKey)
@@ -206,25 +291,47 @@ export default function RolePageAccessTab({ onDirtyChange }: { onDirtyChange?: (
     })
   }
 
-  // Set mode for active single role
+  const toggleCollapsed = (key: string) => setCollapsed(prev => {
+    const next = new Set(prev)
+    if (next.has(key)) next.delete(key); else next.add(key)
+    return next
+  })
+
   const setModeForRole = (role: string, mode: ThemeMode) => {
-    if (!themeReady || loading || saving || bulkSaving || loadedRole !== selectedRole) return
+    if (!themeReady || !editable) return
     const roleUpper = role.toUpperCase()
     if (ADMIN_ROLES.has(roleUpper)) return
-    setRoleThemeMap(prev => ({
-      ...prev,
-      [roleUpper]: mode
-    }))
+    setRoleThemeMap(prev => ({ ...prev, [roleUpper]: mode }))
+  }
+
+  // Salin halaman (dan Grup/Rata) dari role lain — belum tersimpan sampai Simpan ditekan.
+  const copyFromRole = async () => {
+    if (!editable) return
+    const sumber = roles.filter(r => r !== selectedRole)
+    if (!sumber.length) return
+    const inputOptions: Record<string, string> = {}
+    sumber.forEach(r => { inputOptions[r] = `${formatRoleDisplay(r)} (${(allRolePages[r.toUpperCase()] || []).length} halaman)` })
+    const { value, isConfirmed } = await Swal.fire({
+      title: 'Salin akses dari role',
+      text: `Halaman role ${formatRoleDisplay(selectedRole)} akan diganti dengan milik role yang dipilih. Belum tersimpan sampai Anda menekan Simpan.`,
+      input: 'select',
+      inputOptions,
+      inputPlaceholder: 'Pilih role sumber',
+      showCancelButton: true,
+      confirmButtonText: 'Salin',
+      cancelButtonText: 'Batal',
+      inputValidator: v => (v ? null : 'Pilih role sumber lebih dulu'),
+    })
+    if (!isConfirmed || !value) return
+    const key = String(value).toUpperCase()
+    setPageIds(new Set(allRolePages[key] || []))
+    setFlatGroups(new Set(allFlatGroups[key] || []))
   }
 
   const save = async () => {
     if (!selectedRole || loading || saving || bulkSaving || loadedRole !== selectedRole || !themeReady || setupError) return
     if (gagalMuatAkses) {
-      Swal.fire(
-        'Tidak bisa menyimpan',
-        'Akses halaman role ini gagal dimuat. Muat ulang halaman lebih dulu.',
-        'warning',
-      )
+      Swal.fire('Tidak bisa menyimpan', 'Akses halaman role ini gagal dimuat. Muat ulang halaman lebih dulu.', 'warning')
       return
     }
     setSaving(true)
@@ -238,11 +345,15 @@ export default function RolePageAccessTab({ onDirtyChange }: { onDirtyChange?: (
       if (!response.ok || !resPages.ok) throw new Error(resPages.error || 'Gagal menyimpan akses halaman')
 
       setInitial(snapshot(pageIds, flatGroups))
+      setInitialPages(new Set(pageIds))
       setInitialRoleThemeMap({ ...roleThemeMap })
+      const key = selectedRole.toUpperCase()
+      setAllRolePages(prev => ({ ...prev, [key]: [...pageIds] }))
+      setAllFlatGroups(prev => ({ ...prev, [key]: [...flatGroups] }))
       Swal.fire({
         icon: 'success',
         title: 'Tersimpan',
-        text: `Akses halaman & tema role ${formatRoleDisplay(selectedRole)} berhasil disimpan.`,
+        text: `Akses halaman role ${formatRoleDisplay(selectedRole)} tersimpan.`,
         timer: 2000,
         showConfirmButton: false
       })
@@ -254,7 +365,6 @@ export default function RolePageAccessTab({ onDirtyChange }: { onDirtyChange?: (
     }
   }
 
-  // Handle Bulk Theme Mode Application
   const handleApplyBulkTheme = async () => {
     if (!themeReady || saving || bulkSaving) return
     if (isThemeDirty && !(await Swal.fire({ title: 'Terapkan tema massal?', text: 'Perubahan tema yang belum disimpan akan diganti dengan pengaturan massal.', icon: 'warning', showCancelButton: true, confirmButtonText: 'Terapkan', cancelButtonText: 'Batal' })).isConfirmed) return
@@ -279,14 +389,8 @@ export default function RolePageAccessTab({ onDirtyChange }: { onDirtyChange?: (
       setShowBulkModal(false)
       setBulkSelectedRoles([])
 
-      const modeTitle = bulkTargetMode === 'ALL' ? 'Semua Mode' : bulkTargetMode === 'DARK' ? 'Mode Dark' : 'Mode Light'
-      Swal.fire({
-        icon: 'success',
-        title: 'Berhasil',
-        text: `Mode "${modeTitle}" diterapkan ke ${bulkSelectedRoles.length} role.`,
-        timer: 2000,
-        showConfirmButton: false
-      })
+      const modeTitle = bulkTargetMode === 'ALL' ? 'Semua Mode' : bulkTargetMode === 'DARK' ? 'Mode Gelap' : 'Mode Terang'
+      Swal.fire({ icon: 'success', title: 'Berhasil', text: `Mode "${modeTitle}" diterapkan ke ${bulkSelectedRoles.length} role.`, timer: 2000, showConfirmButton: false })
     } catch (e: unknown) {
       const errMsg = e instanceof Error ? e.message : 'Gagal menerapkan preferensi tema'
       Swal.fire('Error', errMsg, 'error')
@@ -295,470 +399,404 @@ export default function RolePageAccessTab({ onDirtyChange }: { onDirtyChange?: (
     }
   }
 
-  const totalSelected = pageIds.size
   const totalPages = new Set(groups.flatMap(group => group.pages)).size
 
-  // Options for single searchable role selector dropdown
-  const roleSelectOptions: RoleSelectOption[] = useMemo(() => {
-    return roles.map(r => {
-      const rUpper = r.toUpperCase()
-      const count = userCountByRole[r] || 0
-      const mode = ADMIN_ROLES.has(rUpper) ? 'ALL' : (roleThemeMap[rUpper] || 'LIGHT')
-      return {
-        value: r,
-        label: `${formatRoleDisplay(r)} (${count} user)`,
-        count,
-        mode
-      }
-    })
-  }, [roles, userCountByRole, roleThemeMap])
+  const nonAdminRoleOptions: RoleSelectOption[] = useMemo(() => roles
+    .filter(r => !ADMIN_ROLES.has(r.toUpperCase()))
+    .map(r => ({ value: r, label: `${formatRoleDisplay(r)} (${userCountByRole[r] || 0} user)` })),
+  [roles, userCountByRole])
 
-  // Options for bulk multi-select (excluding Admin)
-  const nonAdminRoleOptions: RoleSelectOption[] = useMemo(() => {
-    return roles
-      .filter(r => !ADMIN_ROLES.has(r.toUpperCase()))
-      .map(r => ({
-        value: r,
-        label: `${formatRoleDisplay(r)} (${userCountByRole[r] || 0} user)`
-      }))
-  }, [roles, userCountByRole])
-
-  // Current active role theme mode
   const currentRoleUpper = selectedRole.toUpperCase()
   const currentRoleIsAdmin = ADMIN_ROLES.has(currentRoleUpper)
   const currentRoleMode: ThemeMode = currentRoleIsAdmin ? 'ALL' : (roleThemeMap[currentRoleUpper] || 'LIGHT')
 
-  // Filter groups by pageSearch
+  const filteredRoles = useMemo(() => {
+    const q = roleSearch.toLowerCase().trim()
+    if (!q) return roles
+    return roles.filter(r => r.toLowerCase().includes(q) || formatRoleDisplay(r).toLowerCase().includes(q))
+  }, [roles, roleSearch])
+
+  const pageCountFor = (role: string) =>
+    role === selectedRole && loadedRole === selectedRole ? pageIds.size : (allRolePages[role.toUpperCase()] || []).length
+
+  // Kelompok halaman setelah pencarian + filter chip.
   const filteredGroups = useMemo(() => {
-    if (!pageSearch.trim()) return groups
     const q = pageSearch.toLowerCase().trim()
     return groups
       .map(g => {
-        const groupMatches = g.label.toLowerCase().includes(q)
-        const matchedPages = g.pages.filter(p => {
-          const l = effectiveLabel(p).toLowerCase()
-          return l.includes(q) || p.toLowerCase().includes(q)
-        })
-        if (!groupMatches && matchedPages.length === 0) return null
-        return {
-          ...g,
-          pages: matchedPages.length > 0 ? matchedPages : g.pages
+        const groupMatches = !!q && g.label.toLowerCase().includes(q)
+        let pages = g.pages
+        if (q && !groupMatches) pages = pages.filter(p => effectiveLabel(p).toLowerCase().includes(q) || p.toLowerCase().includes(q))
+        if (viewMode === 'role') {
+          if (pageFilter === 'on') pages = pages.filter(p => pageIds.has(p))
+          if (pageFilter === 'warn') pages = pages.filter(p => pageIds.has(p) && roleLacksAccess(p))
+          if (pageFilter === 'changed') pages = pages.filter(p => changedPages.has(p))
         }
+        if (!pages.length) return null
+        return { ...g, pages }
       })
       .filter(Boolean) as MenuGroupDef[]
-  }, [groups, pageSearch, labels])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [groups, pageSearch, labels, pageFilter, pageIds, changedPages, viewMode, selectedRole])
 
-  // react-select custom styling
-  const customSelectStyles: StylesConfig<RoleSelectOption, boolean> = {
+  // Mode "Per halaman": role yang membuka tiap halaman (pakai state terkini untuk role terpilih).
+  const rolesByPage = useMemo(() => {
+    const map: Record<string, string[]> = {}
+    roles.forEach(r => {
+      const list = r === selectedRole && loadedRole === selectedRole ? [...pageIds] : (allRolePages[r.toUpperCase()] || [])
+      list.forEach(p => { (map[p] ||= []).push(r) })
+    })
+    return map
+  }, [roles, allRolePages, selectedRole, loadedRole, pageIds])
+
+  const customSelectStyles: StylesConfig<RoleSelectOption, true> = {
     control: (base, state) => ({
       ...base,
       minHeight: '38px',
-      height: state.isMulti ? 'auto' : '38px',
       borderRadius: '8px',
-      borderColor: state.isFocused ? '#3083FF' : 'var(--n-border, #cbd5e1)',
+      borderColor: state.isFocused ? 'var(--n-primary, #3083FF)' : 'var(--n-border, #cbd5e1)',
       backgroundColor: 'var(--n-card, #ffffff)',
       boxShadow: state.isFocused ? '0 0 0 3px rgba(48, 131, 255, 0.15)' : 'none',
-      '&:hover': {
-        borderColor: '#3083FF'
-      },
       fontSize: '0.84rem',
-      fontWeight: '600'
     }),
-    valueContainer: (base, state) => ({
-      ...base,
-      minHeight: '38px',
-      height: state.isMulti ? 'auto' : '38px',
-      maxHeight: state.isMulti ? '160px' : undefined,
-      overflowY: state.isMulti ? 'auto' : undefined,
-      padding: '0 10px'
-    }),
-    indicatorsContainer: base => ({
-      ...base,
-      height: '38px'
-    }),
+    valueContainer: base => ({ ...base, maxHeight: '160px', overflowY: 'auto', padding: '2px 8px' }),
     option: (base, state) => ({
       ...base,
       fontSize: '0.82rem',
-      fontWeight: '600',
-      backgroundColor: state.isSelected
-        ? '#3083FF'
-        : state.isFocused
-        ? 'rgba(48, 131, 255, 0.1)'
-        : 'transparent',
-      color: state.isSelected ? '#ffffff' : 'var(--n-ink, #0f172a)',
+      backgroundColor: state.isFocused ? 'rgba(48, 131, 255, 0.1)' : 'transparent',
+      color: 'var(--n-ink, #0f172a)',
       cursor: 'pointer'
     }),
-    singleValue: base => ({
-      ...base,
-      color: 'var(--n-ink, #0f172a)',
-      fontWeight: '700'
-    }),
-    menu: base => ({
-      ...base,
-      borderRadius: '10px',
-      boxShadow: '0 10px 25px rgba(0,0,0,0.15)',
-      backgroundColor: 'var(--n-card, #ffffff)',
-      border: '1px solid var(--n-border, #e2e8f0)',
-      zIndex: 9999
-    })
+    menu: base => ({ ...base, borderRadius: '10px', backgroundColor: 'var(--n-card, #ffffff)', border: '1px solid var(--n-border, #e2e8f0)', zIndex: 9999 }),
+    menuPortal: base => ({ ...base, zIndex: 9999 }),
   }
 
-  return (
-    <div className="rpa">
-      {/* ── 1. UNIFIED STUDIO CONTROL BAR ── */}
-      <div className="rpa__studioBar">
-        {/* Role Selector & Quick Chips */}
-        <div className="rpa__roleArea">
-          <div className="rpa__selectBox">
-            <Select<RoleSelectOption, false>
-              value={roleSelectOptions.find(o => o.value === selectedRole) || null}
-              onChange={(opt: SingleValue<RoleSelectOption>) => { if (opt) void changeRole(opt.value) }}
-              isDisabled={saving || bulkSaving}
-              options={roleSelectOptions}
-              placeholder="Pilih role..."
-              isSearchable
-              styles={customSelectStyles}
-              classNamePrefix="rpa-select"
-              formatOptionLabel={(option: RoleSelectOption) => (
-                <div className="rpa__optionRow">
-                  <span className="rpa__optionName">{formatRoleDisplay(option.value)}</span>
-                  <div className="rpa__optionMeta">
-                    <span className="rpa__optionCount">{option.count || 0} user</span>
-                    <span className={`rpa__optionMode ${(option.mode || 'light').toLowerCase()}`}>
-                      {option.mode === 'ALL' ? '🌗' : option.mode === 'DARK' ? '🌙' : '☀️'}
-                    </span>
-                  </div>
-                </div>
-              )}
-            />
+  /* ─────────────────────────── Bagian-bagian tampilan ─────────────────────────── */
+
+  const roleList = (
+    <div className="rpa__rail">
+      <div className="rpa__search rpa__search--rail">
+        <i className="bi bi-search"></i>
+        <input value={roleSearch} onChange={e => setRoleSearch(e.target.value)} placeholder="Cari role" aria-label="Cari role" />
+      </div>
+      <div className="rpa__roleList" role="listbox" aria-label="Daftar role">
+        {filteredRoles.map(r => {
+          const active = r === selectedRole
+          return (
+            <button
+              key={r}
+              type="button"
+              role="option"
+              aria-selected={active}
+              className={`rpa__roleItem ${active && !(isMobile && mobileStep === 'roles') ? 'isActive' : ''}`}
+              onClick={() => void changeRole(r)}
+            >
+              <span className="rpa__roleText">
+                <span className="rpa__roleName">
+                  {formatRoleDisplay(r)}
+                  {active && dirty && <span className="rpa__dot" title="Ada perubahan belum tersimpan"></span>}
+                </span>
+                <span className="rpa__roleMeta">{userCountByRole[r] || 0} user · {pageCountFor(r)} halaman</span>
+              </span>
+              {isMobile && <i className="bi bi-chevron-right rpa__chev"></i>}
+            </button>
+          )
+        })}
+        {filteredRoles.length === 0 && <div className="rpa__muted rpa__pad">Tidak ada role yang cocok.</div>}
+      </div>
+    </div>
+  )
+
+  const filterChips: { key: PageFilter; label: string; count?: number }[] = [
+    { key: 'all', label: 'Semua' },
+    { key: 'on', label: 'Aktif', count: pageIds.size },
+    { key: 'warn', label: 'Terbatas', count: warnCount },
+    { key: 'changed', label: 'Diubah', count: changedPages.size },
+  ]
+
+  const pagePanel = (
+    <div className="rpa__panel">
+      <div className="rpa__panelHead">
+        {isMobile && (
+          <button type="button" className="rpa__iconBtn" onClick={() => void backToRoles()} aria-label="Kembali ke daftar role">
+            <i className="bi bi-arrow-left"></i>
+          </button>
+        )}
+        <div className="rpa__titleBlock">
+          <div className="rpa__title">{selectedRole ? formatRoleDisplay(selectedRole) : 'Pilih role'}</div>
+          <div className="rpa__muted">
+            {pageIds.size} dari {totalPages} halaman aktif{warnCount > 0 ? ` · ${warnCount} terbatas` : ''}
           </div>
         </div>
-
-        {/* Theme Segmented Control & Actions */}
-        <div className="rpa__rightControl">
-          {/* Theme Mode Segmented Pill */}
-          {selectedRole && (
-            <div className="rpa__themeWrap">
-              {currentRoleIsAdmin ? (
-                <span className="rpa__adminThemeBadge" title="Admin dapat menggunakan semua mode">
-                  <i className="bi bi-shield-check"></i> Mode Bebas
-                </span>
-              ) : (
-                <div className="rpa__segGroup" role="group" aria-label="Mode Tema">
-                  <button
-                    type="button"
-                    className={`rpa__segBtn ${currentRoleMode === 'ALL' ? 'active all' : ''}`}
-                    onClick={() => setModeForRole(selectedRole, 'ALL')}
-                    disabled={!themeReady || loading || saving || bulkSaving}
-                    title="User bebas memilih tema terang / gelap"
-                  >
-                    <i className="bi bi-circle-half"></i>
-                    <span>Semua</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`rpa__segBtn ${currentRoleMode === 'LIGHT' ? 'active light' : ''}`}
-                    onClick={() => setModeForRole(selectedRole, 'LIGHT')}
-                    disabled={!themeReady || loading || saving || bulkSaving}
-                    title="Kunci ke Mode Terang"
-                  >
-                    <i className="bi bi-sun-fill"></i>
-                    <span>Terang</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`rpa__segBtn ${currentRoleMode === 'DARK' ? 'active dark' : ''}`}
-                    onClick={() => setModeForRole(selectedRole, 'DARK')}
-                    disabled={!themeReady || loading || saving || bulkSaving}
-                    title="Kunci ke Mode Gelap"
-                  >
-                    <i className="bi bi-moon-stars-fill"></i>
-                    <span>Gelap</span>
-                  </button>
-                </div>
-              )}
-
-              <button
-                type="button"
-                className="rpa__bulkIconBtn"
-                disabled={!themeReady || saving || bulkSaving}
-                onClick={() => setShowBulkModal(true)}
-                title="Atur tema massal untuk banyak role"
-              >
-                <i className="bi bi-sliders"></i>
-              </button>
-            </div>
-          )}
-
-          {/* Save Action */}
-          <div className="rpa__saveWrap">
-            <Button
-              variant="primary"
-              icon="save"
-              onClick={save}
-              disabled={!dirty || saving || bulkSaving || loading || !themeReady || !!setupError || loadedRole !== selectedRole || gagalMuatAkses}
-              isLoading={saving}
-            >
-              Simpan
-            </Button>
-            {dirty && <span className="rpa__dirtyPulse" title="Ada perubahan belum tersimpan"></span>}
-          </div>
+        <div className="rpa__headActions">
+          <button type="button" className="rpa__ghostBtn" onClick={() => void copyFromRole()} disabled={!editable} title="Salin akses dari role lain">
+            <i className="bi bi-copy"></i><span>Salin dari role</span>
+          </button>
+          <button type="button" className="rpa__ghostBtn" onClick={() => setShowSettings(true)} disabled={!editable || !themeReady} title="Tema dan tampilan sidebar">
+            <i className="bi bi-gear"></i><span>Tema dan sidebar</span>
+          </button>
         </div>
       </div>
 
-      {/* Error Banner */}
-      {setupError && <div role="alert" className="rpa__errorAlert">{setupError}</div>}
+      <div className="rpa__tools">
+        <div className="rpa__search">
+          <i className="bi bi-search"></i>
+          <input value={pageSearch} onChange={e => setPageSearch(e.target.value)} placeholder="Cari halaman" aria-label="Cari halaman" />
+          {pageSearch && (
+            <button type="button" className="rpa__clear" onClick={() => setPageSearch('')} aria-label="Bersihkan pencarian"><i className="bi bi-x-circle-fill"></i></button>
+          )}
+        </div>
+        <div className="rpa__chips" role="group" aria-label="Saring halaman">
+          {filterChips.map(c => (
+            <button key={c.key} type="button" className={`rpa__chip ${pageFilter === c.key ? 'isOn' : ''}`} aria-pressed={pageFilter === c.key} onClick={() => setPageFilter(c.key)}>
+              {c.label}{c.count ? <span className="rpa__chipCount">{c.count}</span> : null}
+            </button>
+          ))}
+        </div>
+      </div>
+
       {gagalMuatAkses && !loading && (
-        <div className="rpa__errorAlert">
+        <div className="rpa__alert">
           <i className="bi bi-exclamation-triangle-fill"></i>
           <span>Akses halaman role ini gagal dimuat. Penyimpanan dinonaktifkan untuk mencegah terhapusnya menu tersimpan. Muat ulang halaman untuk mencoba lagi.</span>
         </div>
       )}
 
-      {/* ── 2. SUB-BAR: SEARCH & STATS ── */}
-      <div className="rpa__subBar">
-        <div className="rpa__searchBox">
-          <i className="bi bi-search rpa__searchIcon"></i>
-          <input
-            type="text"
-            className="rpa__searchInput"
-            placeholder="Cari nama halaman..."
-            value={pageSearch}
-            onChange={e => setPageSearch(e.target.value)}
-          />
-          {pageSearch && (
-            <button
-              type="button"
-              className="rpa__searchClear"
-              onClick={() => setPageSearch('')}
-              title="Bersihkan pencarian"
-            >
-              <i className="bi bi-x-circle-fill"></i>
-            </button>
-          )}
-        </div>
-
-        <div className="rpa__statsArea">
-          <span className="rpa__statBadge">
-            <i className="bi bi-check2-square"></i>
-            <span><b>{totalSelected}</b> / {totalPages} halaman aktif</span>
-          </span>
-
-          {warnCount > 0 && (
-            <span
-              className="rpa__warnBadge"
-              title="Halaman muncul di menu tapi role belum memiliki hak akses fungsional di halaman terkait."
-            >
-              <i className="bi bi-exclamation-triangle-fill"></i>
-              <span>{warnCount} terbatas</span>
-            </span>
-          )}
-        </div>
-      </div>
-
-      {/* ── 3. GROUPED PAGE CHECKLIST ── */}
       {loading ? (
-        <div className="rpa__loading">
-          <Spinner variant="buble" />
-        </div>
+        <div className="rpa__loading"><Spinner variant="buble" /></div>
       ) : gagalMuatAkses ? null : filteredGroups.length === 0 ? (
-        <div className="rpa__emptySearch">
-          <i className="bi bi-search"></i>
-          <span>Tidak ada halaman yang cocok dengan &quot;{pageSearch}&quot;</span>
-        </div>
+        <div className="rpa__empty"><i className="bi bi-search"></i><span>Tidak ada halaman yang cocok.</span></div>
       ) : (
-        <div className="rpa__groups">
+        <div className="rpa__list">
           {filteredGroups.map(group => {
-            const allOn = group.pages.length > 0 && group.pages.every(p => pageIds.has(p))
+            const fullGroup = groups.find(g => g.key === group.key)?.pages || group.pages
+            const onCount = fullGroup.filter(p => pageIds.has(p)).length
+            const allOn = group.pages.every(p => pageIds.has(p))
             const someOn = group.pages.some(p => pageIds.has(p))
-            const isFlat = flatGroups.has(group.key)
-            const selectedInGroup = group.pages.filter(page => pageIds.has(page)).length
-
+            const isCollapsed = collapsed.has(group.key) && !pageSearch && pageFilter === 'all'
             return (
-              <div key={group.key} className="rpa__groupCard">
-                {/* Header Grup */}
-                <div className="rpa__groupHeader">
-                  <div className="rpa__groupTitleWrap">
-                    <span className="rpa__groupTitle">
-                      <i className={`fa-solid ${group.icon} rpa__groupIcon`}></i>
-                      <span>{group.label}</span>
-                    </span>
-                    <span className={`rpa__groupBadge ${selectedInGroup > 0 ? 'hasSelected' : ''}`}>
-                      {selectedInGroup}/{group.pages.length}
-                    </span>
-                  </div>
-
-                  <div className="rpa__groupActions">
-                    {/* Toggle Tampilan Flat / Grup */}
-                    <button
-                      type="button"
-                      className={`rpa__actionBtn ${isFlat ? 'isFlat' : ''}`}
-                      onClick={() => toggleFlat(group.key)}
-                      title={isFlat ? 'Halaman grup ini tampil rata di sidebar' : 'Halaman grup ini tampil berkelompok di sidebar'}
-                    >
-                      <i className={`bi ${isFlat ? 'bi-list' : 'bi-folder2'}`}></i>
-                      <span>{isFlat ? 'Rata' : 'Grup'}</span>
-                    </button>
-
-                    {/* Toggle Pilih Semua */}
-                    <button
-                      type="button"
-                      className={`rpa__actionBtn ${allOn ? 'allOn' : someOn ? 'someOn' : ''}`}
-                      onClick={() => toggleGroup(group.pages, allOn)}
-                      title={allOn ? 'Hapus semua pilihan di grup ini' : 'Pilih semua halaman di grup ini'}
-                    >
-                      <i className={`bi ${allOn ? 'bi-dash-square' : 'bi-check-square'}`}></i>
-                      <span>{allOn ? 'Batal' : 'Semua'}</span>
-                    </button>
-                  </div>
+              <section key={group.key} className="rpa__group">
+                <div className="rpa__groupHead">
+                  <button type="button" className="rpa__groupToggle" onClick={() => toggleCollapsed(group.key)} aria-expanded={!isCollapsed}>
+                    <i className={`bi ${isCollapsed ? 'bi-chevron-right' : 'bi-chevron-down'}`}></i>
+                    <i className={`fa-solid ${group.icon} rpa__groupIcon`}></i>
+                    <span className="rpa__groupName">{group.label}</span>
+                    <span className="rpa__count">{onCount}/{fullGroup.length}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={allOn ? 'true' : someOn ? 'mixed' : 'false'}
+                    aria-label={`${allOn ? 'Matikan' : 'Aktifkan'} semua halaman ${group.label}`}
+                    className={`rpa__switch ${allOn ? 'isOn' : someOn ? 'isPart' : ''}`}
+                    onClick={() => toggleGroup(group.pages, allOn)}
+                    disabled={!editable}
+                  ></button>
                 </div>
-
-                {/* Grid Halaman Tile */}
-                <div className="rpa__pagesGrid">
-                  {group.pages.map(p => {
-                    const isSelected = pageIds.has(p)
-                    const lacks = roleLacksAccess(p)
-
-                    return (
-                      <label
-                        key={p}
-                        className={`rpa__tile ${isSelected ? 'isSelected' : ''} ${lacks ? 'isWarn' : ''}`}
-                        title={lacks ? `ID: ${p} (Role belum memiliki hak fungsional pada halaman ini)` : `ID: ${p}`}
-                      >
-                        <input
-                          type="checkbox"
-                          className="rpa__hiddenCheck"
-                          checked={isSelected}
-                          disabled={saving || bulkSaving}
-                          onChange={() => togglePage(p)}
-                        />
-                        <span className={`rpa__checkMark ${isSelected ? 'checked' : ''}`}>
-                          {isSelected && <i className="bi bi-check-lg"></i>}
+                {!isCollapsed && group.pages.map(p => {
+                  const on = pageIds.has(p)
+                  const lacks = on && roleLacksAccess(p)
+                  const changed = changedPages.has(p)
+                  return (
+                    <label key={p} className={`rpa__row ${on ? '' : 'isOff'}`} title={`ID: ${p}`}>
+                      <span className="rpa__rowLabel">{effectiveLabel(p)}</span>
+                      {changed && <span className="rpa__tag rpa__tag--changed">diubah</span>}
+                      {lacks && (
+                        <span className="rpa__tag rpa__tag--warn" title="Halaman muncul di menu, tapi role ini belum memiliki hak akses fungsional di halaman tersebut.">
+                          <i className="bi bi-exclamation-triangle"></i><span className="rpa__tagText">belum ada hak fungsi</span>
                         </span>
-
-                        <span className="rpa__tileLabel">{effectiveLabel(p)}</span>
-
-                        {lacks && (
-                          <i
-                            className="bi bi-exclamation-circle-fill rpa__tileWarn"
-                            title="Halaman muncul di menu, tapi izin akses fungsional role ini belum diatur."
-                          ></i>
-                        )}
-                      </label>
-                    )
-                  })}
-                </div>
-              </div>
+                      )}
+                      <input type="checkbox" className="rpa__srOnly" checked={on} disabled={!editable} onChange={() => togglePage(p)} />
+                      <span className={`rpa__switch ${on ? 'isOn' : ''}`} aria-hidden="true"></span>
+                    </label>
+                  )
+                })}
+              </section>
             )
           })}
         </div>
       )}
 
-      {/* ── 4. MODAL ATUR TEMA MASSAL ── */}
-      {showBulkModal && (
-        <Modal size="lg" onClose={() => setShowBulkModal(false)} labelledBy="bulk-theme-modal-title">
-          <ModalHeader
-            id="bulk-theme-modal-title"
-            variant="default"
-            title="Pengaturan Massal Mode Tampilan"
-            onClose={() => setShowBulkModal(false)}
-          />
+      <div className={`rpa__saveBar ${dirty ? 'isDirty' : ''}`}>
+        <span className="rpa__saveText">
+          {dirty ? `${changeCount} perubahan pada role ${formatRoleDisplay(selectedRole)}` : 'Semua perubahan tersimpan'}
+        </span>
+        {dirty && <button type="button" className="rpa__linkBtn" onClick={discard} disabled={saving}>Batalkan</button>}
+        <Button
+          variant="primary"
+          icon="save"
+          onClick={save}
+          disabled={!dirty || saving || bulkSaving || loading || !themeReady || !!setupError || loadedRole !== selectedRole || gagalMuatAkses}
+          isLoading={saving}
+        >
+          Simpan
+        </Button>
+      </div>
+    </div>
+  )
+
+  const byPagePanel = (
+    <div className="rpa__panel">
+      <div className="rpa__panelHead">
+        <div className="rpa__titleBlock">
+          <div className="rpa__title">Per halaman</div>
+          <div className="rpa__muted">Role yang membuka setiap halaman. Ketuk nama role untuk mengubah aksesnya.</div>
+        </div>
+      </div>
+      <div className="rpa__tools">
+        <div className="rpa__search">
+          <i className="bi bi-search"></i>
+          <input value={pageSearch} onChange={e => setPageSearch(e.target.value)} placeholder="Cari halaman" aria-label="Cari halaman" />
+        </div>
+      </div>
+      <div className="rpa__list">
+        {filteredGroups.map(group => (
+          <section key={group.key} className="rpa__group">
+            <div className="rpa__groupHead rpa__groupHead--static">
+              <span className="rpa__groupToggle">
+                <i className={`fa-solid ${group.icon} rpa__groupIcon`}></i>
+                <span className="rpa__groupName">{group.label}</span>
+              </span>
+            </div>
+            {group.pages.map(p => {
+              const holders = (rolesByPage[p] || []).filter(r => !ADMIN_ROLES.has(r.toUpperCase()))
+              return (
+                <div key={p} className="rpa__row rpa__row--page">
+                  <span className="rpa__rowLabel">{effectiveLabel(p)}</span>
+                  <span className="rpa__holders">
+                    {holders.length === 0
+                      ? <span className="rpa__muted">hanya Admin</span>
+                      : holders.map(r => (
+                        <button key={r} type="button" className="rpa__roleChip" onClick={() => void changeRole(r)}>{formatRoleDisplay(r)}</button>
+                      ))}
+                  </span>
+                </div>
+              )
+            })}
+          </section>
+        ))}
+        {filteredGroups.length === 0 && <div className="rpa__empty"><i className="bi bi-search"></i><span>Tidak ada halaman yang cocok.</span></div>}
+      </div>
+    </div>
+  )
+
+  const viewSwitch = (
+    <div className="rpa__seg" role="group" aria-label="Cara melihat">
+      <button type="button" className={viewMode === 'role' ? 'isOn' : ''} aria-pressed={viewMode === 'role'} onClick={() => setViewMode('role')}>
+        <i className="bi bi-person-badge"></i> Per role
+      </button>
+      <button type="button" className={viewMode === 'page' ? 'isOn' : ''} aria-pressed={viewMode === 'page'} onClick={() => { setViewMode('page'); setPageFilter('all') }}>
+        <i className="bi bi-window-stack"></i> Per halaman
+      </button>
+    </div>
+  )
+
+  return (
+    <div className="rpa">
+      {setupError && <div role="alert" className="rpa__alert">{setupError}</div>}
+
+      {(!isMobile || mobileStep === 'roles') && viewSwitch}
+
+      {viewMode === 'page' ? (
+        byPagePanel
+      ) : isMobile ? (
+        mobileStep === 'roles' ? <div className="rpa__card">{roleList}</div> : <div className="rpa__card">{pagePanel}</div>
+      ) : (
+        <div className="rpa__card rpa__split">
+          {roleList}
+          {pagePanel}
+        </div>
+      )}
+
+      {/* ── MODAL TEMA DAN SIDEBAR (role terpilih) ── */}
+      {showSettings && (
+        <Modal size="md" onClose={() => setShowSettings(false)} labelledBy="rpa-settings-title">
+          <ModalHeader id="rpa-settings-title" variant="default" title={`Tema dan sidebar — ${formatRoleDisplay(selectedRole)}`} onClose={() => setShowSettings(false)} />
           <ModalBody>
-            <div className="rpa__bulkBody">
-              <div className="rpa__bulkSection">
-                <label className="rpa__bulkSectionTitle">
-                  <span className="step-num">1</span> Pilih Mode Tampilan:
-                </label>
-                <div className="rpa__modeCards">
-                  <div
-                    className={`rpa__modeCard ${bulkTargetMode === 'ALL' ? 'selected' : ''}`}
-                    onClick={() => setBulkTargetMode('ALL')}
-                  >
-                    <div className="rpa__modeCardIcon all">
-                      <i className="bi bi-circle-half"></i>
-                    </div>
-                    <div className="rpa__modeCardContent">
-                      <div className="rpa__modeCardName">Semua Mode</div>
-                    </div>
-                    <div className="rpa__modeCardRadio">
-                      <input type="radio" name="bulkMode" checked={bulkTargetMode === 'ALL'} readOnly />
-                    </div>
-                  </div>
-
-                  <div
-                    className={`rpa__modeCard ${bulkTargetMode === 'LIGHT' ? 'selected' : ''}`}
-                    onClick={() => setBulkTargetMode('LIGHT')}
-                  >
-                    <div className="rpa__modeCardIcon light">
-                      <i className="bi bi-sun-fill"></i>
-                    </div>
-                    <div className="rpa__modeCardContent">
-                      <div className="rpa__modeCardName">Mode Terang</div>
-                    </div>
-                    <div className="rpa__modeCardRadio">
-                      <input type="radio" name="bulkMode" checked={bulkTargetMode === 'LIGHT'} readOnly />
-                    </div>
-                  </div>
-
-                  <div
-                    className={`rpa__modeCard ${bulkTargetMode === 'DARK' ? 'selected' : ''}`}
-                    onClick={() => setBulkTargetMode('DARK')}
-                  >
-                    <div className="rpa__modeCardIcon dark">
-                      <i className="bi bi-moon-stars-fill"></i>
-                    </div>
-                    <div className="rpa__modeCardContent">
-                      <div className="rpa__modeCardName">Mode Gelap</div>
-                    </div>
-                    <div className="rpa__modeCardRadio">
-                      <input type="radio" name="bulkMode" checked={bulkTargetMode === 'DARK'} readOnly />
-                    </div>
-                  </div>
-                </div>
+            <div className="rpa__set">
+              <div className="rpa__setHead">
+                <span className="rpa__setTitle">Mode tema</span>
+                <button type="button" className="rpa__linkBtn" onClick={() => { setShowSettings(false); setShowBulkModal(true) }}>
+                  Atur banyak role sekaligus
+                </button>
               </div>
-
-              <div className="rpa__bulkSection">
-                <div className="rpa__bulkSectionHead">
-                  <label className="rpa__bulkSectionTitle">
-                    <span className="step-num">2</span> Terapkan ke Role:
-                  </label>
-                  <div className="rpa__bulkShortcuts">
-                    <button
-                      type="button"
-                      className="rpa__shortcutBtn"
-                      onClick={() => setBulkSelectedRoles(nonAdminRoleOptions.map(o => o.value))}
-                    >
-                      Pilih Semua ({nonAdminRoleOptions.length})
+              {currentRoleIsAdmin ? (
+                <p className="rpa__muted"><i className="bi bi-shield-check"></i> Admin selalu bebas memilih mode.</p>
+              ) : (
+                <div className="rpa__seg rpa__seg--full" role="radiogroup" aria-label="Mode tema">
+                  {THEME_OPTIONS.map(o => (
+                    <button key={o.mode} type="button" role="radio" aria-checked={currentRoleMode === o.mode} className={currentRoleMode === o.mode ? 'isOn' : ''} title={o.hint} onClick={() => setModeForRole(selectedRole, o.mode)}>
+                      <i className={`bi ${o.icon}`}></i> {o.label}
                     </button>
-                    <button
-                      type="button"
-                      className="rpa__shortcutBtn reset"
-                      onClick={() => setBulkSelectedRoles([])}
-                    >
-                      Reset
-                    </button>
-                  </div>
+                  ))}
                 </div>
+              )}
 
-                <Select<RoleSelectOption, true>
-                  isMulti
-                  value={nonAdminRoleOptions.filter(o => bulkSelectedRoles.includes(o.value))}
-                  onChange={(selected: MultiValue<RoleSelectOption>) => {
-                    setBulkSelectedRoles((selected || []).map(s => s.value))
-                  }}
-                  options={nonAdminRoleOptions}
-                  placeholder="Ketik atau pilih role..."
-                  closeMenuOnSelect={false}
-                  styles={customSelectStyles}
-                  className="rpa__bulkSelect"
-                />
+              <div className="rpa__setHead rpa__setHead--gap">
+                <span className="rpa__setTitle">Tampilan kelompok di sidebar</span>
               </div>
+              <p className="rpa__muted">Rata: halaman kelompok tampil langsung tanpa folder.</p>
+              <div className="rpa__setList">
+                {groups.filter(g => g.pages.some(p => pageIds.has(p))).map(g => {
+                  const isFlat = flatGroups.has(g.key)
+                  return (
+                    <div key={g.key} className="rpa__setRow">
+                      <span className="rpa__rowLabel"><i className={`fa-solid ${g.icon} rpa__groupIcon`}></i> {g.label}</span>
+                      <div className="rpa__seg rpa__seg--sm" role="radiogroup" aria-label={`Tampilan ${g.label}`}>
+                        <button type="button" role="radio" aria-checked={!isFlat} className={!isFlat ? 'isOn' : ''} onClick={() => { if (isFlat) toggleFlat(g.key) }}><i className="bi bi-folder2"></i> Grup</button>
+                        <button type="button" role="radio" aria-checked={isFlat} className={isFlat ? 'isOn' : ''} onClick={() => { if (!isFlat) toggleFlat(g.key) }}><i className="bi bi-list"></i> Rata</button>
+                      </div>
+                    </div>
+                  )
+                })}
+                {!groups.some(g => g.pages.some(p => pageIds.has(p))) && <p className="rpa__muted">Belum ada halaman aktif.</p>}
+              </div>
+              <p className="rpa__muted rpa__setNote">Perubahan di sini ikut tersimpan saat Anda menekan Simpan.</p>
             </div>
           </ModalBody>
           <ModalFooter>
-            <Button variant="cancel" onClick={() => setShowBulkModal(false)}>
-              Batal
-            </Button>
+            <Button variant="primary" onClick={() => setShowSettings(false)}>Selesai</Button>
+          </ModalFooter>
+        </Modal>
+      )}
+
+      {/* ── MODAL ATUR TEMA MASSAL ── */}
+      {showBulkModal && (
+        <Modal size="md" onClose={() => setShowBulkModal(false)} labelledBy="bulk-theme-modal-title">
+          <ModalHeader id="bulk-theme-modal-title" variant="default" title="Atur tema banyak role" onClose={() => setShowBulkModal(false)} />
+          <ModalBody>
+            <div className="rpa__set">
+              <span className="rpa__setTitle">1. Mode tema</span>
+              <div className="rpa__seg rpa__seg--full" role="radiogroup" aria-label="Mode tema massal">
+                {THEME_OPTIONS.map(o => (
+                  <button key={o.mode} type="button" role="radio" aria-checked={bulkTargetMode === o.mode} className={bulkTargetMode === o.mode ? 'isOn' : ''} onClick={() => setBulkTargetMode(o.mode)}>
+                    <i className={`bi ${o.icon}`}></i> {o.label}
+                  </button>
+                ))}
+              </div>
+              <div className="rpa__setHead rpa__setHead--gap">
+                <span className="rpa__setTitle">2. Terapkan ke role</span>
+                <span>
+                  <button type="button" className="rpa__linkBtn" onClick={() => setBulkSelectedRoles(nonAdminRoleOptions.map(o => o.value))}>Pilih semua ({nonAdminRoleOptions.length})</button>
+                  {' · '}
+                  <button type="button" className="rpa__linkBtn" onClick={() => setBulkSelectedRoles([])}>Kosongkan</button>
+                </span>
+              </div>
+              <Select<RoleSelectOption, true>
+                isMulti
+                value={nonAdminRoleOptions.filter(o => bulkSelectedRoles.includes(o.value))}
+                onChange={(selected: MultiValue<RoleSelectOption>) => setBulkSelectedRoles((selected || []).map(s => s.value))}
+                options={nonAdminRoleOptions}
+                placeholder="Ketik atau pilih role..."
+                closeMenuOnSelect={false}
+                styles={customSelectStyles}
+                menuPortalTarget={typeof document !== 'undefined' ? document.body : undefined}
+              />
+              <p className="rpa__muted rpa__setNote">Langsung tersimpan saat Anda menekan Terapkan.</p>
+            </div>
+          </ModalBody>
+          <ModalFooter>
+            <Button variant="cancel" onClick={() => setShowBulkModal(false)}>Batal</Button>
             <Button
               variant="primary"
               icon="check-circle-fill"
@@ -766,728 +804,189 @@ export default function RolePageAccessTab({ onDirtyChange }: { onDirtyChange?: (
               disabled={bulkSelectedRoles.length === 0 || bulkSaving || !themeReady || saving}
               isLoading={bulkSaving}
             >
-              Terapkan ke {bulkSelectedRoles.length} Role
+              Terapkan ke {bulkSelectedRoles.length} role
             </Button>
           </ModalFooter>
         </Modal>
       )}
 
-      {/* ── CSS STYLING (OPTION 1 — UNIFIED STUDIO) ── */}
       <style jsx>{`
-        .rpa {
-          display: flex;
-          flex-direction: column;
-          gap: 12px;
-        }
-
-        /* ── 1. UNIFIED STUDIO BAR ── */
-        .rpa__studioBar {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          gap: 12px;
-          background: var(--n-card, #ffffff);
-          border: 1px solid var(--n-border, #cbd5e1);
-          border-radius: 12px;
-          padding: 8px 12px;
-          box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
-          flex-wrap: wrap;
-        }
-
-        .rpa__roleArea {
-          display: flex;
-          align-items: center;
-          gap: 10px;
-        }
-
-        .rpa__selectBox {
-          width: 260px;
-          min-width: 220px;
-          flex-shrink: 0;
-        }
-
-        .rpa__optionRow {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          width: 100%;
-          gap: 8px;
-        }
-        .rpa__optionName {
-          font-weight: 700;
-          font-size: 0.82rem;
-        }
-        .rpa__optionMeta {
-          display: flex;
-          align-items: center;
-          gap: 6px;
-        }
-        .rpa__optionCount {
-          font-size: 0.70rem;
-          background: rgba(0, 0, 0, 0.08);
-          padding: 1px 5px;
-          border-radius: 4px;
-        }
-        .rpa__optionMode {
-          font-size: 0.72rem;
-        }
-
-        .rpa__rightControl {
-          display: flex;
-          align-items: center;
-          gap: 12px;
-          flex-shrink: 0;
-        }
-
-        .rpa__themeWrap {
-          display: flex;
-          align-items: center;
-          gap: 6px;
-        }
-
-        .rpa__adminThemeBadge {
-          display: inline-flex;
-          align-items: center;
-          gap: 5px;
-          font-size: 0.75rem;
-          font-weight: 700;
-          color: #059669;
-          background: #ecfdf5;
-          border: 1px solid #a7f3d0;
-          padding: 4px 10px;
-          border-radius: 8px;
-        }
-
-        .rpa__segGroup {
-          display: inline-flex;
-          align-items: center;
-          background: var(--n-soft, #f1f5f9);
-          border: 1px solid var(--n-border, #cbd5e1);
-          border-radius: 8px;
-          padding: 2px;
-          gap: 2px;
-        }
-
-        .rpa__segBtn {
-          display: inline-flex;
-          align-items: center;
-          gap: 4px;
-          padding: 4px 9px;
-          border: none;
-          background: transparent;
-          border-radius: 6px;
-          font-size: 0.74rem;
-          font-weight: 700;
-          color: var(--n-muted, #64748b);
-          cursor: pointer;
-          transition: all 0.12s ease;
-        }
-        .rpa__segBtn:hover:not(.active) {
-          color: var(--n-ink, #0f172a);
-          background: rgba(0, 0, 0, 0.04);
-        }
-        .rpa__segBtn.active.all {
-          background: #3083FF;
-          color: #ffffff;
-          box-shadow: 0 1px 4px rgba(48, 131, 255, 0.25);
-        }
-        .rpa__segBtn.active.light {
-          background: #d97706;
-          color: #ffffff;
-          box-shadow: 0 1px 4px rgba(217, 119, 6, 0.25);
-        }
-        .rpa__segBtn.active.dark {
-          background: #1e293b;
-          color: #93c5fd;
-          box-shadow: 0 1px 4px rgba(15, 23, 42, 0.25);
-        }
-
-        .rpa__bulkIconBtn {
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-          width: 32px;
-          height: 32px;
-          border-radius: 8px;
-          border: 1px solid var(--n-border, #cbd5e1);
-          background: var(--n-card, #ffffff);
-          color: var(--n-muted, #64748b);
-          cursor: pointer;
-          font-size: 0.85rem;
-          transition: all 0.15s ease;
-        }
-        .rpa__bulkIconBtn:hover {
-          color: #3083FF;
-          border-color: #3083FF;
-          background: rgba(48, 131, 255, 0.06);
-        }
-
-        .rpa__saveWrap {
-          position: relative;
-          display: inline-flex;
-          align-items: center;
-        }
-
-        .rpa__dirtyPulse {
-          position: absolute;
-          top: -3px;
-          right: -3px;
-          width: 9px;
-          height: 9px;
-          border-radius: 50%;
-          background: #ef4444;
-          box-shadow: 0 0 0 2px #ffffff;
-          animation: pulse 1.8s infinite;
-        }
-
-        @keyframes pulse {
-          0%, 100% { transform: scale(1); opacity: 1; }
-          50% { transform: scale(1.3); opacity: 0.7; }
-        }
-
-        .rpa__errorAlert {
-          display: flex;
-          align-items: center;
-          gap: 8px;
-          padding: 8px 12px;
-          border-radius: 8px;
-          border: 1px solid var(--n-warning, #f59e0b);
-          background: #fffbeb;
-          color: #b45309;
-          font-size: 0.8rem;
-          font-weight: 600;
-        }
-
-        /* ── 2. SUB-BAR: SEARCH & STATS ── */
-        .rpa__subBar {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          gap: 12px;
-          flex-wrap: wrap;
-        }
-
-        .rpa__searchBox {
-          position: relative;
-          display: flex;
-          align-items: center;
-          width: 280px;
-        }
-
-        .rpa__searchIcon {
-          position: absolute;
-          left: 10px;
-          color: var(--n-muted, #94a3b8);
-          font-size: 0.8rem;
-          pointer-events: none;
-        }
-
-        .rpa__searchInput {
-          width: 100%;
-          height: 34px;
-          padding: 0 28px 0 32px;
-          border-radius: 8px;
-          border: 1px solid var(--n-border, #cbd5e1);
-          background: var(--n-card, #ffffff);
-          color: var(--n-ink, #0f172a);
-          font-size: 0.82rem;
-          font-weight: 500;
-          outline: none;
-          transition: border-color 0.15s ease, box-shadow 0.15s ease;
-        }
-        .rpa__searchInput:focus {
-          border-color: #3083FF;
-          box-shadow: 0 0 0 2px rgba(48, 131, 255, 0.15);
-        }
-
-        .rpa__searchClear {
-          position: absolute;
-          right: 8px;
-          background: none;
-          border: none;
-          color: var(--n-muted, #94a3b8);
-          cursor: pointer;
-          padding: 0;
-          font-size: 0.85rem;
-          line-height: 1;
-        }
-        .rpa__searchClear:hover {
-          color: #ef4444;
-        }
-
-        .rpa__statsArea {
-          display: flex;
-          align-items: center;
-          gap: 8px;
-        }
-
-        .rpa__statBadge {
-          display: inline-flex;
-          align-items: center;
-          gap: 6px;
-          font-size: 0.78rem;
-          color: var(--n-muted, #64748b);
-          background: var(--n-card, #ffffff);
-          border: 1px solid var(--n-border, #cbd5e1);
-          padding: 4px 10px;
-          border-radius: 8px;
-        }
-        .rpa__statBadge b {
-          color: #3083FF;
-        }
-
-        .rpa__warnBadge {
-          display: inline-flex;
-          align-items: center;
-          gap: 5px;
-          font-size: 0.75rem;
-          font-weight: 700;
-          color: #b45309;
-          background: #fef3c7;
-          border: 1px solid #fcd34d;
-          padding: 4px 9px;
-          border-radius: 8px;
-        }
-
-        /* ── 3. GROUPED PAGE CHECKLIST ── */
-        .rpa__loading {
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          padding: 60px 20px;
-          min-height: 200px;
-          width: 100%;
-        }
-
-        .rpa__emptySearch {
-          display: flex;
-          flex-direction: column;
-          align-items: center;
-          justify-content: center;
-          padding: 40px 20px;
-          gap: 8px;
-          color: var(--n-muted, #64748b);
-          font-size: 0.85rem;
-          background: var(--n-card, #ffffff);
-          border: 1px dashed var(--n-border, #cbd5e1);
-          border-radius: 12px;
-        }
-        .rpa__emptySearch i {
-          font-size: 1.5rem;
-          opacity: 0.5;
-        }
-
-        .rpa__groups {
-          display: grid;
-          grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
-          gap: 12px;
-        }
-
-        .rpa__groupCard {
-          background: var(--n-card, #ffffff);
-          border: 1px solid var(--n-border, #cbd5e1);
-          border-radius: 12px;
+        .rpa { display: flex; flex-direction: column; gap: 10px; }
+        .rpa__card {
+          background: var(--n-card, #fff);
+          border: 1px solid var(--n-border, #e2e8f0);
+          border-radius: 14px;
           overflow: hidden;
-          display: flex;
-          flex-direction: column;
-          box-shadow: 0 1px 3px rgba(0, 0, 0, 0.03);
-          transition: border-color 0.15s ease, box-shadow 0.15s ease;
         }
-        .rpa__groupCard:hover {
-          border-color: #93c5fd;
-        }
+        .rpa__split { display: grid; grid-template-columns: 240px minmax(0, 1fr); min-height: 520px; }
+        .rpa__muted { color: var(--n-muted, #64748b); font-size: 0.78rem; }
+        .rpa__pad { padding: 12px; }
+        .rpa__srOnly { position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none; }
 
-        .rpa__groupHeader {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          padding: 8px 12px;
-          background: var(--n-soft, #f8fafc);
-          border-bottom: 1px solid var(--n-border, #e2e8f0);
-          gap: 8px;
+        /* Segmented control (Per role / Per halaman, tema, Grup/Rata) */
+        .rpa__seg {
+          display: inline-flex; align-self: flex-start;
+          border: 1px solid var(--n-border, #e2e8f0); border-radius: 10px;
+          background: var(--n-card, #fff); padding: 2px; gap: 2px;
         }
+        .rpa__seg button {
+          border: 0; background: transparent; color: var(--n-muted, #64748b);
+          font: inherit; font-size: 0.8rem; padding: 5px 12px; border-radius: 8px;
+          cursor: pointer; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+        }
+        .rpa__seg button.isOn { background: var(--n-soft, #e8f1ff); color: var(--n-primary, #1d6bf3); font-weight: 600; }
+        .rpa__seg--full { display: flex; align-self: stretch; }
+        .rpa__seg--full button { flex: 1; justify-content: center; padding: 8px; }
+        .rpa__seg--sm button { padding: 3px 9px; font-size: 0.74rem; }
 
-        .rpa__groupTitleWrap {
-          display: flex;
-          align-items: center;
-          gap: 8px;
-          min-width: 0;
-          flex: 1;
+        /* Rel daftar role */
+        .rpa__rail { border-right: 1px solid var(--n-border, #e2e8f0); display: flex; flex-direction: column; min-width: 0; }
+        .rpa__roleList { overflow-y: auto; max-height: 640px; }
+        .rpa__roleItem {
+          width: 100%; display: flex; align-items: center; gap: 8px; text-align: left;
+          padding: 9px 14px; border: 0; border-left: 3px solid transparent; border-top: 1px solid var(--n-border, #eef2f7);
+          background: transparent; color: var(--n-ink, #0f172a); font: inherit; cursor: pointer;
         }
+        .rpa__roleItem:hover { background: var(--n-soft, #f1f6ff); }
+        .rpa__roleItem.isActive { background: var(--n-soft, #e8f1ff); border-left-color: var(--n-primary, #1d6bf3); }
+        .rpa__roleItem.isActive .rpa__roleName { color: var(--n-primary, #1d6bf3); }
+        .rpa__roleText { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+        .rpa__roleName { font-size: 0.84rem; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; }
+        .rpa__roleMeta { font-size: 0.72rem; color: var(--n-muted, #64748b); }
+        .rpa__dot { width: 7px; height: 7px; border-radius: 50%; background: #f59e0b; flex-shrink: 0; }
+        .rpa__chev { color: var(--n-muted, #94a3b8); }
 
-        .rpa__groupTitle {
-          font-size: 0.82rem;
-          font-weight: 700;
-          color: var(--n-ink, #0f172a);
-          display: flex;
-          align-items: center;
-          gap: 6px;
-          white-space: nowrap;
-          overflow: hidden;
-          text-overflow: ellipsis;
+        /* Pencarian */
+        .rpa__search {
+          display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0;
+          border: 1px solid var(--n-border, #e2e8f0); border-radius: 9px; padding: 0 10px; height: 34px;
+          background: var(--n-card, #fff); color: var(--n-muted, #64748b);
         }
+        .rpa__search:focus-within { border-color: var(--n-primary, #1d6bf3); box-shadow: 0 0 0 3px rgba(48,131,255,.12); }
+        .rpa__search input { border: 0; outline: 0; background: transparent; flex: 1; min-width: 0; font: inherit; font-size: 0.82rem; color: var(--n-ink, #0f172a); }
+        .rpa__search--rail { margin: 10px; flex: 0 0 auto; }
+        .rpa__clear { border: 0; background: transparent; color: var(--n-muted, #94a3b8); cursor: pointer; padding: 0; }
 
-        .rpa__groupIcon {
-          color: #3083FF;
-          font-size: 0.80rem;
-          flex-shrink: 0;
+        /* Panel halaman */
+        .rpa__panel { display: flex; flex-direction: column; min-width: 0; }
+        .rpa__panelHead { display: flex; align-items: center; gap: 10px; padding: 12px 14px 8px; flex-wrap: wrap; }
+        .rpa__titleBlock { flex: 1; min-width: 160px; }
+        .rpa__title { font-size: 1rem; font-weight: 700; color: var(--n-ink, #0f172a); }
+        .rpa__headActions { display: flex; gap: 6px; }
+        .rpa__ghostBtn, .rpa__iconBtn {
+          display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: 0.78rem;
+          border: 1px solid var(--n-border, #e2e8f0); border-radius: 9px; background: var(--n-card, #fff);
+          color: var(--n-ink, #334155); padding: 6px 10px; cursor: pointer;
         }
+        .rpa__ghostBtn:hover:not(:disabled), .rpa__iconBtn:hover { border-color: var(--n-primary, #1d6bf3); color: var(--n-primary, #1d6bf3); }
+        .rpa__ghostBtn:disabled { opacity: .5; cursor: not-allowed; }
+        .rpa__iconBtn { padding: 6px 9px; }
+        .rpa__tools { display: flex; gap: 8px; align-items: center; padding: 0 14px 10px; flex-wrap: wrap; }
+        .rpa__chips { display: flex; gap: 6px; flex-wrap: wrap; }
+        .rpa__chip {
+          border: 1px solid var(--n-border, #e2e8f0); background: var(--n-card, #fff); color: var(--n-muted, #475569);
+          border-radius: 999px; padding: 4px 11px; font: inherit; font-size: 0.75rem; cursor: pointer;
+          display: inline-flex; align-items: center; gap: 5px;
+        }
+        .rpa__chip.isOn { background: var(--n-soft, #e8f1ff); border-color: transparent; color: var(--n-primary, #1d6bf3); font-weight: 600; }
+        .rpa__chipCount { font-size: 0.68rem; opacity: .8; }
 
-        .rpa__groupBadge {
-          font-size: 0.68rem;
-          font-weight: 700;
-          padding: 1px 6px;
-          border-radius: 6px;
-          background: var(--n-card, #ffffff);
-          border: 1px solid var(--n-border, #cbd5e1);
-          color: var(--n-muted, #64748b);
-          flex-shrink: 0;
+        .rpa__list { flex: 1; border-top: 1px solid var(--n-border, #e2e8f0); }
+        .rpa__group + .rpa__group { border-top: 1px solid var(--n-border, #e2e8f0); }
+        .rpa__groupHead {
+          display: flex; align-items: center; gap: 8px; padding: 0 14px 0 6px;
+          background: var(--n-bg, #f8fafc); position: sticky; top: 0; z-index: 1;
         }
-        .rpa__groupBadge.hasSelected {
-          background: #eff6ff;
-          border-color: #bfdbfe;
-          color: #1d4ed8;
+        .rpa__groupHead--static { padding: 8px 14px; }
+        .rpa__groupToggle {
+          flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; border: 0; background: transparent;
+          font: inherit; text-align: left; padding: 9px 8px; cursor: pointer; color: var(--n-ink, #0f172a);
         }
+        .rpa__groupHead--static .rpa__groupToggle { padding: 0; cursor: default; }
+        .rpa__groupIcon { color: var(--n-primary, #1d6bf3); font-size: 0.8rem; width: 16px; text-align: center; }
+        .rpa__groupName { font-size: 0.82rem; font-weight: 700; }
+        .rpa__count { font-size: 0.72rem; color: var(--n-muted, #64748b); margin-left: auto; }
 
-        .rpa__groupActions {
-          display: flex;
-          align-items: center;
-          gap: 4px;
-          flex-shrink: 0;
+        .rpa__row {
+          display: flex; align-items: center; gap: 8px; padding: 8px 14px 8px 46px; cursor: pointer;
+          border-top: 1px solid var(--n-border, #f1f5f9); font-size: 0.83rem; color: var(--n-ink, #0f172a); position: relative;
         }
+        .rpa__row:hover { background: var(--n-soft, #f6f9ff); }
+        .rpa__row.isOff .rpa__rowLabel { color: var(--n-muted, #64748b); }
+        .rpa__row--page { cursor: default; padding-left: 14px; flex-wrap: wrap; }
+        .rpa__rowLabel { flex: 1; min-width: 0; }
+        .rpa__tag { font-size: 0.68rem; border-radius: 999px; padding: 1px 8px; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px; }
+        .rpa__tag--changed { background: var(--n-soft, #e8f1ff); color: var(--n-primary, #1d6bf3); }
+        .rpa__tag--warn { background: rgba(245, 158, 11, .14); color: #b45309; }
 
-        .rpa__actionBtn {
-          display: inline-flex;
-          align-items: center;
-          gap: 3px;
-          padding: 3px 7px;
-          border-radius: 6px;
-          border: 1px solid var(--n-border, #cbd5e1);
-          background: var(--n-card, #ffffff);
-          color: var(--n-muted, #64748b);
-          font-size: 0.68rem;
-          font-weight: 700;
-          cursor: pointer;
-          transition: all 0.12s ease;
+        /* Sakelar */
+        .rpa__switch {
+          width: 34px; height: 19px; border-radius: 999px; background: var(--n-border, #cbd5e1);
+          position: relative; flex-shrink: 0; border: 0; padding: 0; cursor: pointer; transition: background .15s;
         }
-        .rpa__actionBtn:hover {
-          color: #3083FF;
-          border-color: #3083FF;
+        .rpa__switch::after {
+          content: ''; position: absolute; top: 2px; left: 2px; width: 15px; height: 15px; border-radius: 50%;
+          background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.2); transition: left .15s;
         }
-        .rpa__actionBtn.isFlat {
-          background: #3083FF;
-          color: #ffffff;
-          border-color: #3083FF;
-        }
-        .rpa__actionBtn.allOn {
-          color: #ef4444;
-          border-color: #fca5a5;
-          background: #fef2f2;
-        }
-        .rpa__actionBtn.someOn {
-          color: #3083FF;
-        }
+        .rpa__switch.isOn { background: var(--n-primary, #1d6bf3); }
+        .rpa__switch.isOn::after { left: 17px; }
+        .rpa__switch.isPart { background: rgba(48, 131, 255, .45); }
+        .rpa__switch.isPart::after { left: 9.5px; }
+        .rpa__switch:disabled { opacity: .5; cursor: not-allowed; }
+        .rpa__row input:focus-visible + .rpa__switch { box-shadow: 0 0 0 3px rgba(48,131,255,.3); }
 
-        /* Pages Grid */
-        .rpa__pagesGrid {
-          padding: 6px;
-          display: flex;
-          flex-direction: column;
-          gap: 3px;
+        .rpa__holders { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; }
+        .rpa__roleChip {
+          border: 0; background: var(--n-soft, #e8f1ff); color: var(--n-primary, #1d6bf3);
+          border-radius: 999px; padding: 2px 9px; font: inherit; font-size: 0.72rem; cursor: pointer;
         }
+        .rpa__roleChip:hover { text-decoration: underline; }
 
-        .rpa__tile {
-          display: flex;
-          align-items: center;
-          gap: 8px;
-          padding: 6px 8px;
-          border-radius: 8px;
-          cursor: pointer;
-          border: 1px solid transparent;
-          background: transparent;
-          transition: all 0.12s ease;
-          user-select: none;
+        /* Bilah simpan */
+        .rpa__saveBar {
+          position: sticky; bottom: 0; z-index: 2; display: flex; align-items: center; gap: 12px;
+          padding: 9px 14px; border-top: 1px solid var(--n-border, #e2e8f0); background: var(--n-card, #fff);
         }
-        .rpa__tile:hover {
-          background: var(--n-soft, #f1f5f9);
-        }
-        .rpa__tile.isSelected {
-          background: rgba(48, 131, 255, 0.08);
-          border-color: rgba(48, 131, 255, 0.3);
-        }
-        .rpa__tile.isWarn.isSelected {
-          background: rgba(217, 119, 6, 0.10);
-          border-color: rgba(217, 119, 6, 0.35);
-        }
+        .rpa__saveBar.isDirty { background: var(--n-soft, #e8f1ff); }
+        .rpa__saveText { flex: 1; font-size: 0.8rem; color: var(--n-muted, #64748b); }
+        .rpa__saveBar.isDirty .rpa__saveText { color: var(--n-primary, #1d6bf3); font-weight: 600; }
+        .rpa__linkBtn { border: 0; background: transparent; color: var(--n-primary, #1d6bf3); font: inherit; font-size: 0.8rem; cursor: pointer; padding: 0; }
+        .rpa__linkBtn:hover { text-decoration: underline; }
 
-        .rpa__hiddenCheck {
-          display: none;
+        .rpa__alert {
+          display: flex; gap: 8px; align-items: flex-start; margin: 0 14px 10px; padding: 9px 12px; border-radius: 10px;
+          background: rgba(239, 68, 68, .08); color: #b91c1c; font-size: 0.8rem;
         }
+        .rpa > .rpa__alert { margin: 0; }
+        .rpa__loading, .rpa__empty { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 48px 16px; color: var(--n-muted, #64748b); font-size: 0.84rem; border-top: 1px solid var(--n-border, #e2e8f0); }
 
-        .rpa__checkMark {
-          width: 16px;
-          height: 16px;
-          border-radius: 5px;
-          border: 1.5px solid var(--n-border, #94a3b8);
-          background: var(--n-card, #ffffff);
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          flex-shrink: 0;
-          transition: all 0.15s ease;
-        }
-        .rpa__checkMark.checked {
-          background: #3083FF;
-          border-color: #3083FF;
-          color: #ffffff;
-          font-size: 0.75rem;
-        }
+        /* Modal pengaturan */
+        .rpa__set { display: flex; flex-direction: column; gap: 8px; }
+        .rpa__setHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+        .rpa__setHead--gap { margin-top: 10px; }
+        .rpa__setTitle { font-size: 0.84rem; font-weight: 700; color: var(--n-ink, #0f172a); }
+        .rpa__setList { border: 1px solid var(--n-border, #e2e8f0); border-radius: 10px; overflow: hidden; }
+        .rpa__setRow { display: flex; align-items: center; gap: 8px; padding: 7px 10px; font-size: 0.82rem; color: var(--n-ink, #0f172a); }
+        .rpa__setRow + .rpa__setRow { border-top: 1px solid var(--n-border, #f1f5f9); }
+        .rpa__setList > .rpa__muted { padding: 10px; margin: 0; }
+        .rpa__setNote { margin: 4px 0 0; }
 
-        .rpa__tileLabel {
-          flex: 1;
-          font-size: 0.80rem;
-          font-weight: 600;
-          color: var(--n-ink, #0f172a);
-          line-height: 1.3;
-        }
-        .rpa__tile.isSelected .rpa__tileLabel {
-          color: var(--n-primary, #1d4ed8);
-          font-weight: 700;
-        }
-
-        .rpa__tileWarn {
-          color: #d97706;
-          font-size: 0.75rem;
-          flex-shrink: 0;
-        }
-
-        /* ── 4. BULK MODAL ── */
-        .rpa__bulkBody {
-          display: flex;
-          flex-direction: column;
-          gap: 16px;
-          padding: 4px 0;
-        }
-        .rpa__bulkSection {
-          display: flex;
-          flex-direction: column;
-          gap: 8px;
-        }
-        .rpa__bulkSectionHead {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          flex-wrap: wrap;
-          gap: 8px;
-        }
-        .rpa__bulkSectionTitle {
-          font-size: 0.85rem;
-          font-weight: 700;
-          color: var(--n-ink, #0f172a);
-          display: flex;
-          align-items: center;
-          gap: 6px;
-        }
-        .rpa__bulkSectionTitle .step-num {
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-          width: 20px;
-          height: 20px;
-          border-radius: 50%;
-          background: #3083FF;
-          color: white;
-          font-size: 0.70rem;
-          font-weight: 800;
-        }
-
-        .rpa__bulkShortcuts {
-          display: flex;
-          gap: 6px;
-        }
-        .rpa__shortcutBtn {
-          font-size: 0.70rem;
-          font-weight: 700;
-          padding: 3px 8px;
-          border-radius: 6px;
-          background: var(--n-soft, #f1f5f9);
-          border: 1px solid var(--n-border, #cbd5e1);
-          color: var(--n-muted, #475569);
-          cursor: pointer;
-        }
-        .rpa__shortcutBtn:hover {
-          background: #3083FF;
-          color: white;
-          border-color: #3083FF;
-        }
-        .rpa__shortcutBtn.reset:hover {
-          background: #ef4444;
-          color: white;
-          border-color: #ef4444;
-        }
-
-        .rpa__modeCards {
-          display: grid;
-          grid-template-columns: repeat(3, 1fr);
-          gap: 8px;
-        }
-        .rpa__modeCard {
-          display: flex;
-          align-items: center;
-          gap: 8px;
-          padding: 8px 12px;
-          border-radius: 10px;
-          border: 1.5px solid var(--n-border, #e2e8f0);
-          background: var(--n-card, #ffffff);
-          cursor: pointer;
-          transition: all 0.15s ease;
-        }
-        .rpa__modeCard:hover {
-          border-color: #93c5fd;
-        }
-        .rpa__modeCard.selected {
-          border-color: #3083FF;
-          background: rgba(48, 131, 255, 0.05);
-        }
-        .rpa__modeCardIcon {
-          width: 28px;
-          height: 28px;
-          border-radius: 7px;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          font-size: 0.95rem;
-          flex-shrink: 0;
-        }
-        .rpa__modeCardIcon.all { background: #dbeafe; color: #1d4ed8; }
-        .rpa__modeCardIcon.light { background: #fefce8; color: #b45309; }
-        .rpa__modeCardIcon.dark { background: #1e293b; color: #93c5fd; }
-        .rpa__modeCardName {
-          font-size: 0.80rem;
-          font-weight: 700;
-          color: var(--n-ink, #0f172a);
-          flex: 1;
-        }
-        .rpa__modeCardRadio input {
-          width: 14px;
-          height: 14px;
-          accent-color: #3083FF;
-        }
-
-        /* ── DARK MODE ── */
-        :global(.dark) .rpa__studioBar,
-        :global(.dark) .rpa__groupCard,
-        :global(.dark) .rpa__statBadge,
-        :global(.dark) .rpa__searchInput {
-          background: #0b1329 !important;
-          border-color: rgba(26, 115, 232, 0.4) !important;
-          color: #e2e8f0 !important;
-        }
-
-        :global(.dark) .rpa__groupHeader {
-          background: rgba(15, 23, 42, 0.6) !important;
-          border-bottom-color: rgba(26, 115, 232, 0.3) !important;
-        }
-
-        :global(.dark) .rpa__groupTitle {
-          color: #f8fafc !important;
-        }
-
-        :global(.dark) .rpa__groupBadge {
-          background: #0f172a !important;
-          border-color: rgba(26, 115, 232, 0.3) !important;
-          color: #94a3b8 !important;
-        }
-        :global(.dark) .rpa__groupBadge.hasSelected {
-          background: rgba(48, 131, 255, 0.2) !important;
-          color: #60a5fa !important;
-        }
-
-        :global(.dark) .rpa__actionBtn {
-          background: #0f172a !important;
-          border-color: rgba(26, 115, 232, 0.3) !important;
-          color: #94a3b8 !important;
-        }
-
-        :global(.dark) .rpa__tile:hover {
-          background: rgba(26, 115, 232, 0.1) !important;
-        }
-        :global(.dark) .rpa__tile.isSelected {
-          background: rgba(48, 131, 255, 0.16) !important;
-          border-color: rgba(48, 131, 255, 0.4) !important;
-        }
-        :global(.dark) .rpa__tileLabel {
-          color: #cbd5e1 !important;
-        }
-        :global(.dark) .rpa__tile.isSelected .rpa__tileLabel {
-          color: #60a5fa !important;
-        }
-        :global(.dark) .rpa__checkMark {
-          background: #0f172a !important;
-          border-color: #64748b !important;
-        }
-        :global(.dark) .rpa__checkMark.checked {
-          background: #3083FF !important;
-          border-color: #3083FF !important;
-        }
-
-        :global(.dark) .rpa__segGroup {
-          background: #0f172a !important;
-          border-color: rgba(26, 115, 232, 0.4) !important;
-        }
-        :global(.dark) .rpa__bulkIconBtn {
-          background: #0b1329 !important;
-          border-color: rgba(26, 115, 232, 0.4) !important;
-        }
-
-        /* ── RESPONSIVE MOBILE ── */
-        @media (max-width: 768px) {
-          .rpa__studioBar {
-            flex-direction: column;
-            align-items: stretch;
-            gap: 10px;
-          }
-          .rpa__roleArea {
-            flex-direction: column;
-            align-items: stretch;
-            width: 100%;
-          }
-          .rpa__selectBox {
-            width: 100%;
-          }
-          .rpa__rightControl {
-            width: 100%;
-            justify-content: space-between;
-            flex-wrap: wrap;
-            flex-shrink: 1;
-          }
-          .rpa__themeWrap {
-            flex: 1;
-            min-width: 0;
-            flex-wrap: wrap;
-          }
-          .rpa__saveWrap { margin-left: auto; }
-          .rpa__subBar {
-            flex-direction: column;
-            align-items: stretch;
-          }
-          .rpa__searchBox {
-            width: 100%;
-          }
-          .rpa__statsArea {
-            justify-content: space-between;
-          }
-          .rpa__groups {
-            grid-template-columns: 1fr;
-          }
-          .rpa__modeCards {
-            grid-template-columns: 1fr;
-          }
-        }
-        @media (max-width: 420px) {
-          .rpa__rightControl { flex-direction: column; align-items: stretch; }
-          .rpa__themeWrap { flex: none; width: 100%; justify-content: space-between; }
-          .rpa__saveWrap { align-self: flex-end; }
+        @media (max-width: 1023.98px) {
+          .rpa__rail { border-right: 0; }
+          .rpa__roleList { max-height: none; }
+          .rpa__roleItem { padding: 12px 14px; }
+          .rpa__panelHead { padding: 10px 12px 8px; }
+          .rpa__headActions .rpa__ghostBtn span { display: none; }
+          .rpa__ghostBtn { padding: 7px 10px; }
+          .rpa__tools { padding: 0 12px 10px; }
+          .rpa__chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; width: 100%; }
+          .rpa__row { padding: 11px 12px 11px 40px; }
+          .rpa__row--page { padding-left: 12px; }
+          .rpa__holders { justify-content: flex-start; width: 100%; }
+          .rpa__tagText { display: none; }
+          .rpa__saveBar { padding: 10px 12px; bottom: calc(var(--app-bottomnav-h, 62px) + env(safe-area-inset-bottom)); }
+          .rpa__seg { align-self: stretch; }
+          .rpa__seg button { flex: 1; justify-content: center; }
         }
       `}</style>
     </div>
