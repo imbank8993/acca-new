@@ -9,6 +9,7 @@ import { formatRoleDisplay } from '@/lib/auth';
 import Button from '@/components/ui/Button';
 import { MobileSheet } from '@/components/mobile/MobileSheet';
 import { useIsMobile } from '@/hooks/use-breakpoint';
+import { RiArrowDropDownFill } from 'react-icons/ri';
 
 interface UserAccessItem {
     id: string;
@@ -532,8 +533,6 @@ function parseKonfig(nilai: unknown): AccessConfig {
 
 const configSnapshot = (cfg: AccessConfig) => JSON.stringify({ roles: [...cfg.allowedRoles].sort(), users: cfg.allowedUsers.map(u => String(u.id)).sort(), revokes: (cfg.revokedUsers || []).map(u => String(u.id)).sort() });
 
-type StatusFilter = 'all' | 'extra' | 'dirty' | 'failed';
-
 /** Fitur turunan yang ikut menerima akses dari kartu induknya. */
 const SUMBER_WARISAN: Record<string, string> = {
     jurnal_input_access_config: 'jurnal_access_config',
@@ -562,7 +561,6 @@ export default function FeatureAccessTab({ onDirtyChange }: { onDirtyChange?: (d
     /** Pencarian, saringan, dan fitur yang sedang dibuka. */
     const [search, setSearch] = useState('');
     const [filterGrup, setFilterGrup] = useState<string | null>(null);
-    const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
     const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
     const [selectedKey, setSelectedKey] = useState<string>(MODUL[0].settingKey);
     /** Mobile: fitur yang dibuka di lembar bawah. */
@@ -821,9 +819,6 @@ export default function FeatureAccessTab({ onDirtyChange }: { onDirtyChange?: (d
         const q = search.toLowerCase().trim();
         for (const m of MODUL) {
             const r = ringkas(m);
-            if (statusFilter === 'dirty' && !r.berubah) continue;
-            if (statusFilter === 'extra' && !r.punyaTambahan) continue;
-            if (statusFilter === 'failed' && !r.gagal) continue;
             if (filterGrup && m.grup !== filterGrup) continue;
             if (q) {
                 // Cocokkan juga nama role / pengguna yang diberi akses: "fitur apa saja milik Andi?"
@@ -843,7 +838,7 @@ export default function FeatureAccessTab({ onDirtyChange }: { onDirtyChange?: (d
         for (const [g, items] of map) if (!GRUP_ORDER.includes(g)) sorted.push([g, items]);
         return sorted;
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [search, filterGrup, statusFilter, savedSnapshots, konfig, gagalMuat]);
+    }, [search, filterGrup, savedSnapshots, konfig, gagalMuat]);
 
     /** Daftar semua grup unik (untuk filter). */
     const allGroups = useMemo(() => {
@@ -863,7 +858,6 @@ export default function FeatureAccessTab({ onDirtyChange }: { onDirtyChange?: (d
     };
 
     const visibleModuls = groupedModuls.flatMap(([, items]) => items);
-    const dirtyCount = MODUL.filter(m => savedSnapshots[m.settingKey] !== configSnapshot(konfig[m.settingKey] ?? KONFIG_AWAL)).length;
 
     // Desktop: bila fitur terpilih tersaring keluar, pindah ke fitur pertama yang tampil.
     useEffect(() => {
@@ -890,13 +884,6 @@ export default function FeatureAccessTab({ onDirtyChange }: { onDirtyChange?: (d
     };
 
     if (loading) return <PageLoader minHeight="300px" dotsOnly size={18} />;
-
-    const statusChips: { key: StatusFilter; label: string; count?: number }[] = [
-        { key: 'all', label: 'Semua' },
-        { key: 'extra', label: 'Ada tambahan' },
-        { key: 'dirty', label: 'Belum disimpan', count: dirtyCount },
-        ...(gagalMuat.size ? [{ key: 'failed' as StatusFilter, label: 'Gagal dimuat', count: gagalMuat.size }] : []),
-    ];
 
     /** Isi detail satu fitur — sama untuk panel kanan (desktop) dan lembar bawah (mobile). */
     const renderDetail = (m: ModulItem) => {
@@ -1011,7 +998,7 @@ export default function FeatureAccessTab({ onDirtyChange }: { onDirtyChange?: (d
                 return (
                     <div className="fx-group" key={grup}>
                         <button type="button" className="fx-groupHead" aria-expanded={!isCollapsed} onClick={() => toggleGroup(grup)}>
-                            <i className={`bi ${isCollapsed ? 'bi-chevron-right' : 'bi-chevron-down'} fx-chev`}></i>
+                            <RiArrowDropDownFill size={22} aria-hidden="true" className={`fx-caret ${isCollapsed ? 'isCollapsed' : ''}`} />
                             <i className={`bi ${GRUP_IKON[grup] || 'bi-folder-fill'} fx-groupIcon`}></i>
                             <span className="fx-groupName">{grup}</span>
                             {dirtyInGroup > 0 && <span className="fx-dot" title={`${dirtyInGroup} belum disimpan`}></span>}
@@ -1066,17 +1053,6 @@ export default function FeatureAccessTab({ onDirtyChange }: { onDirtyChange?: (d
                 />
             </FilterToolbar>
 
-            <div className="fx-bar">
-                <div className="fx-filterChips" role="group" aria-label="Saring status">
-                    {statusChips.map(c => (
-                        <button key={c.key} type="button" className={`fx-fchip ${statusFilter === c.key ? 'isOn' : ''}`} aria-pressed={statusFilter === c.key} onClick={() => setStatusFilter(c.key)}>
-                            {c.label}{c.count ? <span className="fx-fcount">{c.count}</span> : null}
-                        </button>
-                    ))}
-                </div>
-                <span className="fx-muted fx-hint"><i className="bi bi-info-circle"></i> Mengatur tindakan di dalam halaman. Akses membuka halaman diatur di tab Akses Halaman.</span>
-            </div>
-
             {isMobile ? (
                 <div className="fx-card">{daftar}</div>
             ) : (
@@ -1124,15 +1100,11 @@ export default function FeatureAccessTab({ onDirtyChange }: { onDirtyChange?: (d
                 .fx-link:hover { text-decoration: underline; }
                 .fx-link:disabled { opacity: .5; cursor: not-allowed; }
 
-                .fx-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-                .fx-filterChips { display: flex; gap: 6px; flex-wrap: wrap; }
-                .fx-fchip { border: 1px solid var(--n-border, #e2e8f0); background: var(--n-card, #fff); color: var(--n-muted, #475569); border-radius: 999px; padding: 4px 11px; font: inherit; font-size: 0.75rem; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; }
-                .fx-fchip.isOn { background: var(--n-soft, #e8f1ff); border-color: transparent; color: var(--n-primary, #1d6bf3); font-weight: 600; }
-                .fx-fcount { font-size: 0.68rem; }
-                .fx-hint { display: inline-flex; gap: 6px; align-items: center; }
 
                 .fx-group + .fx-group { border-top: 1px solid var(--n-border, #e2e8f0); }
                 .fx-groupHead { width: 100%; display: flex; align-items: center; gap: 8px; padding: 9px 12px; border: 0; background: var(--n-bg, #f8fafc); font: inherit; cursor: pointer; text-align: left; color: var(--n-ink, #0f172a); position: sticky; top: 0; z-index: 1; }
+                .fx-caret { color: var(--n-muted, #64748b); flex-shrink: 0; margin: -2px -4px; transition: transform .15s; }
+                .fx-caret.isCollapsed { transform: rotate(-90deg); }
                 .fx-groupIcon { color: var(--n-primary, #1d6bf3); font-size: 0.82rem; }
                 .fx-groupName { font-size: 0.8rem; font-weight: 700; flex: 1; min-width: 0; }
                 .fx-count { font-size: 0.72rem; color: var(--n-muted, #64748b); }
@@ -1178,8 +1150,6 @@ export default function FeatureAccessTab({ onDirtyChange }: { onDirtyChange?: (d
                 .fx-empty p { margin: 0; }
 
                 @media (max-width: 1023.98px) {
-                    .fx-hint { display: none; }
-                    .fx-filterChips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; width: 100%; }
                     .fx-item { padding: 12px 12px 12px 34px; }
                     .fx-sec { padding: 11px 16px; }
                     .fx-saveText { font-size: 0.74rem; }

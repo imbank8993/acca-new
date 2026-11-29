@@ -27,6 +27,7 @@ import { Modal, ModalHeader, ModalBody, ModalFooter } from '@/components/ui/Moda
 import { useModalBlur } from '@/components/ModalBlurProvider'
 import { Spinner } from '@/components/ui/Spinner'
 import { useIsMobile } from '@/hooks/use-breakpoint'
+import { RiArrowDropDownFill } from 'react-icons/ri'
 import type { ThemeMode } from '@/lib/theme-roles'
 
 const ADMIN_ROLES = new Set(['ADMIN', 'ADMINISTRATOR'])
@@ -47,7 +48,6 @@ interface RoleSelectOption {
   label: string
 }
 
-type PageFilter = 'all' | 'on' | 'warn' | 'changed'
 type ViewMode = 'role' | 'page'
 
 const THEME_OPTIONS: { mode: ThemeMode; label: string; icon: string; hint: string }[] = [
@@ -72,7 +72,6 @@ export default function RolePageAccessTab({ onDirtyChange }: { onDirtyChange?: (
   const [saving, setSaving] = useState(false)
   const [pageSearch, setPageSearch] = useState('')
   const [roleSearch, setRoleSearch] = useState('')
-  const [pageFilter, setPageFilter] = useState<PageFilter>('all')
   const [viewMode, setViewMode] = useState<ViewMode>('role')
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
   // Mobile: langkah 1 daftar role, langkah 2 daftar halaman role terpilih.
@@ -240,7 +239,6 @@ export default function RolePageAccessTab({ onDirtyChange }: { onDirtyChange?: (
       setRoleThemeMap(prev => ({ ...prev, [selectedRole]: initialRoleThemeMap[selectedRole] || 'LIGHT' }))
     }
     setSelectedRole(role)
-    setPageFilter('all')
     setMobileStep('pages')
     setViewMode('role')
   }
@@ -427,17 +425,12 @@ export default function RolePageAccessTab({ onDirtyChange }: { onDirtyChange?: (
         const groupMatches = !!q && g.label.toLowerCase().includes(q)
         let pages = g.pages
         if (q && !groupMatches) pages = pages.filter(p => effectiveLabel(p).toLowerCase().includes(q) || p.toLowerCase().includes(q))
-        if (viewMode === 'role') {
-          if (pageFilter === 'on') pages = pages.filter(p => pageIds.has(p))
-          if (pageFilter === 'warn') pages = pages.filter(p => pageIds.has(p) && roleLacksAccess(p))
-          if (pageFilter === 'changed') pages = pages.filter(p => changedPages.has(p))
-        }
         if (!pages.length) return null
         return { ...g, pages }
       })
       .filter(Boolean) as MenuGroupDef[]
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [groups, pageSearch, labels, pageFilter, pageIds, changedPages, viewMode, selectedRole])
+  }, [groups, pageSearch, labels])
 
   // Mode "Per halaman": role yang membuka tiap halaman (pakai state terkini untuk role terpilih).
   const rolesByPage = useMemo(() => {
@@ -507,13 +500,6 @@ export default function RolePageAccessTab({ onDirtyChange }: { onDirtyChange?: (
     </div>
   )
 
-  const filterChips: { key: PageFilter; label: string; count?: number }[] = [
-    { key: 'all', label: 'Semua' },
-    { key: 'on', label: 'Aktif', count: pageIds.size },
-    { key: 'warn', label: 'Terbatas', count: warnCount },
-    { key: 'changed', label: 'Diubah', count: changedPages.size },
-  ]
-
   const pagePanel = (
     <div className="rpa__panel">
       <div className="rpa__panelHead">
@@ -546,13 +532,6 @@ export default function RolePageAccessTab({ onDirtyChange }: { onDirtyChange?: (
             <button type="button" className="rpa__clear" onClick={() => setPageSearch('')} aria-label="Bersihkan pencarian"><i className="bi bi-x-circle-fill"></i></button>
           )}
         </div>
-        <div className="rpa__chips" role="group" aria-label="Saring halaman">
-          {filterChips.map(c => (
-            <button key={c.key} type="button" className={`rpa__chip ${pageFilter === c.key ? 'isOn' : ''}`} aria-pressed={pageFilter === c.key} onClick={() => setPageFilter(c.key)}>
-              {c.label}{c.count ? <span className="rpa__chipCount">{c.count}</span> : null}
-            </button>
-          ))}
-        </div>
       </div>
 
       {gagalMuatAkses && !loading && (
@@ -573,12 +552,12 @@ export default function RolePageAccessTab({ onDirtyChange }: { onDirtyChange?: (
             const onCount = fullGroup.filter(p => pageIds.has(p)).length
             const allOn = group.pages.every(p => pageIds.has(p))
             const someOn = group.pages.some(p => pageIds.has(p))
-            const isCollapsed = collapsed.has(group.key) && !pageSearch && pageFilter === 'all'
+            const isCollapsed = collapsed.has(group.key) && !pageSearch
             return (
               <section key={group.key} className="rpa__group">
                 <div className="rpa__groupHead">
                   <button type="button" className="rpa__groupToggle" onClick={() => toggleCollapsed(group.key)} aria-expanded={!isCollapsed}>
-                    <i className={`bi ${isCollapsed ? 'bi-chevron-right' : 'bi-chevron-down'}`}></i>
+                    <RiArrowDropDownFill size={22} aria-hidden="true" className={`rpa__caret ${isCollapsed ? 'isCollapsed' : ''}`} />
                     <i className={`fa-solid ${group.icon} rpa__groupIcon`}></i>
                     <span className="rpa__groupName">{group.label}</span>
                     <span className="rpa__count">{onCount}/{fullGroup.length}</span>
@@ -685,7 +664,7 @@ export default function RolePageAccessTab({ onDirtyChange }: { onDirtyChange?: (
       <button type="button" className={viewMode === 'role' ? 'isOn' : ''} aria-pressed={viewMode === 'role'} onClick={() => setViewMode('role')}>
         <i className="bi bi-person-badge"></i> Per role
       </button>
-      <button type="button" className={viewMode === 'page' ? 'isOn' : ''} aria-pressed={viewMode === 'page'} onClick={() => { setViewMode('page'); setPageFilter('all') }}>
+      <button type="button" className={viewMode === 'page' ? 'isOn' : ''} aria-pressed={viewMode === 'page'} onClick={() => setViewMode('page')}>
         <i className="bi bi-window-stack"></i> Per halaman
       </button>
     </div>
@@ -882,14 +861,6 @@ export default function RolePageAccessTab({ onDirtyChange }: { onDirtyChange?: (
         .rpa__ghostBtn:disabled { opacity: .5; cursor: not-allowed; }
         .rpa__iconBtn { padding: 6px 9px; }
         .rpa__tools { display: flex; gap: 8px; align-items: center; padding: 0 14px 10px; flex-wrap: wrap; }
-        .rpa__chips { display: flex; gap: 6px; flex-wrap: wrap; }
-        .rpa__chip {
-          border: 1px solid var(--n-border, #e2e8f0); background: var(--n-card, #fff); color: var(--n-muted, #475569);
-          border-radius: 999px; padding: 4px 11px; font: inherit; font-size: 0.75rem; cursor: pointer;
-          display: inline-flex; align-items: center; gap: 5px;
-        }
-        .rpa__chip.isOn { background: var(--n-soft, #e8f1ff); border-color: transparent; color: var(--n-primary, #1d6bf3); font-weight: 600; }
-        .rpa__chipCount { font-size: 0.68rem; opacity: .8; }
 
         .rpa__list { flex: 1; border-top: 1px solid var(--n-border, #e2e8f0); }
         .rpa__group + .rpa__group { border-top: 1px solid var(--n-border, #e2e8f0); }
@@ -903,6 +874,8 @@ export default function RolePageAccessTab({ onDirtyChange }: { onDirtyChange?: (
           font: inherit; text-align: left; padding: 9px 8px; cursor: pointer; color: var(--n-ink, #0f172a);
         }
         .rpa__groupHead--static .rpa__groupToggle { padding: 0; cursor: default; }
+        .rpa__caret { color: var(--n-muted, #64748b); flex-shrink: 0; margin: -2px -4px; transition: transform .15s; }
+        .rpa__caret.isCollapsed { transform: rotate(-90deg); }
         .rpa__groupIcon { color: var(--n-primary, #1d6bf3); font-size: 0.8rem; width: 16px; text-align: center; }
         .rpa__groupName { font-size: 0.82rem; font-weight: 700; }
         .rpa__count { font-size: 0.72rem; color: var(--n-muted, #64748b); margin-left: auto; }
@@ -979,7 +952,6 @@ export default function RolePageAccessTab({ onDirtyChange }: { onDirtyChange?: (
           .rpa__headActions .rpa__ghostBtn span { display: none; }
           .rpa__ghostBtn { padding: 7px 10px; }
           .rpa__tools { padding: 0 12px 10px; }
-          .rpa__chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; width: 100%; }
           .rpa__row { padding: 11px 12px 11px 40px; }
           .rpa__row--page { padding-left: 12px; }
           .rpa__holders { justify-content: flex-start; width: 100%; }
