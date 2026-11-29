@@ -49,12 +49,11 @@
 }
 .kir-table td { padding: 11px 14px; border-bottom: 1px solid var(--n-border, #f1f5f9); vertical-align: top; }
 .kir-table tbody tr:last-child td { border-bottom: 0; }
-.kir-table tbody tr:hover td { background: rgba(48, 131, 255, 0.03); }
 .kir-table th.kir-num, .kir-table td.kir-num { text-align: right; }
 .kir-table th:first-child.kir-num, .kir-table td:first-child.kir-num { width: 48px; }
 .kir-aksi { width: 150px; text-align: center !important; }
 .kir-kol-siswa { width: 28%; }
-.kir-kol-nilai { width: 150px; }
+.kir-kol-nilai { width: 120px; }
 .kir-siswa-sel { overflow-wrap: anywhere; }
 .kir-siswa-sel > div + div { margin-top: 2px; }
 .kir-judul { overflow-wrap: anywhere; line-height: 1.45; }
@@ -311,11 +310,11 @@
   .kir-ed-kat-row input:nth-child(3) { grid-column: 1 / 3; }
 }
 
-/* Rata-rata nilai karya yang dinilai beberapa penguji */
-.kir-rata {
-  margin-top: 4px;
-  font-size: 0.75rem;
-  white-space: normal;
-  color: #2563eb;
-}
+/* Tabel per karya: nilai tiap penguji bersusun, rata-rata di kolom sendiri */
+.kir-table tbody.kir-grup + tbody.kir-grup > tr:first-child > td { border-top: 1px solid var(--n-border, #e2e8f0); }
+.kir-table tbody.kir-grup td { border-bottom: 0; }
+.kir-table tbody.kir-grup tr.kir-sub td { border-top: 1px dashed var(--n-border, #e2e8f0); }
+.kir-table tbody.kir-grup:hover td { background: rgba(48, 131, 255, 0.03); }
+.kir-rata-sel { color: #2563eb; }
+.kir-rata-sel .kir-strong { color: #2563eb; }
 .kir-table td.kir-num .kir-badge { margin-top: 4px; }

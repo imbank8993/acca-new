@@ -192,13 +192,14 @@ export default function KirView({ user }: { user: { roles?: string[]; role?: str
     [rows]
   );
 
-  // Rata-rata nilai karya yang dinilai lebih dari satu penguji. Penguji biasa
-  // hanya menerima penilaiannya sendiri, jadi praktis hanya muncul bagi admin.
+  // Rata-rata nilai Selesai per karya dari semua penguji. Penguji biasa hanya
+  // menerima penilaiannya sendiri, jadi gabungan beberapa penguji praktis hanya
+  // terlihat oleh admin.
   const rataKarya = useMemo(() => {
     const rata = kirRataPenguji(rows);
     return (r: Penilaian) => {
       const g = rata.get(kirKunciKarya(r));
-      if (!g || g.jumlah < 2) return null;
+      if (!g) return null;
       const kategori = jenis.find((j) => j.id === r.rubrik?.jenis_id)?.rubrik_aktif?.kategori;
       return { ...g, kategori: kategori?.length ? kirKategori({ kategori } as RubrikData, g.rata)?.label ?? null : null };
     };
@@ -214,7 +215,7 @@ export default function KirView({ user }: { user: { roles?: string[]; role?: str
       ['Penguji', r.penilai_nama],
       ['Nilai', `${nilaiText(r.nilai_akhir)}${r.kategori ? ` (${r.kategori})` : ''}`],
       ['Status', r.status],
-      ...(g ? [[`Rata-rata ${g.jumlah} penguji`, `${nilaiText(g.rata)}${g.kategori ? ` (${g.kategori})` : ''} · ${g.penguji.join(', ')}`] as [string, React.ReactNode]] : []),
+      ...(g && g.jumlah > 1 ? [[`Rata-rata ${g.jumlah} penguji`, `${nilaiText(g.rata)}${g.kategori ? ` (${g.kategori})` : ''} · ${g.penguji.join(', ')}`] as [string, React.ReactNode]] : []),
     ];
   };
 
@@ -230,6 +231,16 @@ export default function KirView({ user }: { user: { roles?: string[]; role?: str
           r.anggota.some((a) => a.nama.toLowerCase().includes(q) || a.nisn.includes(q)))
     );
   }, [rows, jenisFilter, kelasFilter, statusFilter, search]);
+
+  // Satu baris tabel per karya: penilaian dari beberapa penguji ditumpuk.
+  const kelompok = useMemo(() => {
+    const m = new Map<string, Penilaian[]>();
+    for (const r of filtered) {
+      const k = kirKunciKarya(r);
+      m.set(k, [...(m.get(k) ?? []), r]);
+    }
+    return [...m].map(([kunci, isi]) => ({ kunci, isi }));
+  }, [filtered]);
 
   const openForm = async (row?: Penilaian) => {
     setError('');
@@ -424,38 +435,62 @@ export default function KirView({ user }: { user: { roles?: string[]; role?: str
                       <th className="kir-kol-siswa">Siswa</th>
                       <th>Judul</th>
                       <th className="kir-num kir-kol-nilai">Nilai</th>
+                      <th className="kir-num kir-kol-nilai">Rata-rata</th>
                       <th className="kir-aksi">Aksi</th>
                     </tr>
                   </thead>
-                  <tbody>
-                    {filtered.map((r, i) => (
-                      <tr key={r.id}>
-                        <td className="kir-num kir-muted">{i + 1}</td>
-                        <td className="kir-siswa-sel">
-                          {r.anggota.map((a) => (
-                            <div key={a.nisn}>
-                              <span className="kir-strong">{a.nama}</span>
-                              {a.kelas && <span className="kir-muted kir-small"> · {a.kelas}</span>}
-                            </div>
-                          ))}
-                        </td>
-                        <td><div className="kir-judul">{r.judul}</div></td>
-                        <td className="kir-num">
-                          <span className="kir-strong">{nilaiText(r.nilai_akhir)}</span>
-                          {r.kategori && <div className="kir-muted kir-small">{r.kategori}</div>}
-                          {r.status !== 'Selesai' && <div><span className="kir-badge draft">{r.status}</span></div>}
-                          <RataKarya g={rataKarya(r)} />
-                        </td>
-                        <td>
-                          <ActionGroup align="center">
-                            <ActionButton action="view" tooltip="Detail" onClick={() => setSheet(r)} />
-                            <ActionButton action="edit" tooltip="Ubah" onClick={() => openForm(r)} />
-                            <ActionButton action="print" tooltip="Cetak" onClick={() => print(r)} />
-                          </ActionGroup>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
+                  {kelompok.map(({ kunci, isi }, i) => {
+                    const pertama = isi[0];
+                    const g = rataKarya(pertama);
+                    const n = isi.length;
+                    return (
+                      <tbody key={kunci} className="kir-grup">
+                        {isi.map((r, idx) => (
+                          <tr key={r.id} className={idx > 0 ? 'kir-sub' : undefined}>
+                            {idx === 0 && (
+                              <>
+                                <td rowSpan={n} className="kir-num kir-muted">{i + 1}</td>
+                                <td rowSpan={n} className="kir-siswa-sel">
+                                  {pertama.anggota.map((a) => (
+                                    <div key={a.nisn}>
+                                      <span className="kir-strong">{a.nama}</span>
+                                      {a.kelas && <span className="kir-muted kir-small"> · {a.kelas}</span>}
+                                    </div>
+                                  ))}
+                                </td>
+                                <td rowSpan={n}><div className="kir-judul">{pertama.judul}</div></td>
+                              </>
+                            )}
+                            <td className="kir-num" title={r.penilai_nama}>
+                              <span className="kir-strong">{nilaiText(r.nilai_akhir)}</span>
+                              {r.kategori && <div className="kir-muted kir-small">{r.kategori}</div>}
+                              {r.status !== 'Selesai' && <div><span className="kir-badge draft">{r.status}</span></div>}
+                            </td>
+                            {idx === 0 && (
+                              <td rowSpan={n} className="kir-num kir-rata-sel" title={g ? `Rata-rata dari ${g.penguji.join(', ')}` : undefined}>
+                                {g ? (
+                                  <>
+                                    <span className="kir-strong">{nilaiText(g.rata)}</span>
+                                    {g.kategori && <div className="kir-small">{g.kategori}</div>}
+                                    <div className="kir-muted kir-small">{g.jumlah} penguji</div>
+                                  </>
+                                ) : (
+                                  <span className="kir-muted">-</span>
+                                )}
+                              </td>
+                            )}
+                            <td>
+                              <ActionGroup align="center">
+                                <ActionButton action="view" tooltip="Detail" onClick={() => setSheet(r)} />
+                                <ActionButton action="edit" tooltip="Ubah" onClick={() => openForm(r)} />
+                                <ActionButton action="print" tooltip="Cetak" onClick={() => print(r)} />
+                              </ActionGroup>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    );
+                  })}
                 </table>
               </div>
           ) : (
@@ -512,16 +547,6 @@ export default function KirView({ user }: { user: { roles?: string[]; role?: str
           </ModalFooter>
         </Modal>
       )}
-    </div>
-  );
-}
-
-function RataKarya({ g }: { g: { rata: number; jumlah: number; penguji: string[]; kategori: string | null } | null }) {
-  if (!g) return null;
-  return (
-    <div className="kir-rata" title={`Rata-rata dari ${g.penguji.join(', ')}`}>
-      Rata-rata {g.jumlah} penguji: <span className="kir-strong">{nilaiText(g.rata)}</span>
-      {g.kategori && <> · {g.kategori}</>}
     </div>
   );
 }
