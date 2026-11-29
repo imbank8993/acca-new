@@ -38,7 +38,7 @@ import RubrikEditor from './rubrik-editor';
 import PengujiTab from './penguji';
 import ImporModal from './impor';
 import { unduhRekap } from './excel';
-import { kirKategori, kirKkm, kirKunciKarya, kirRataPenguji, type KirKategori } from '@acca/shared';
+import { kirKategori, kirKkm, kirKunciKarya, kirPengelola, kirRataPenguji, type KirKategori } from '@acca/shared';
 import { errorMessage, kirApi } from './api';
 import './kir.css';
 
@@ -136,9 +136,8 @@ const urutKelas = (a: string, b: string) => a.localeCompare(b, 'id', { numeric: 
 type TabKey = 'penilaian' | 'rubrik' | 'penguji';
 
 export default function KirView({ user }: { user: { roles?: string[]; role?: string; nama?: string } }) {
-  const isAdmin = [...(user?.roles || []), user?.role].some((r) =>
-    ['ADMIN', 'ADMINISTRATOR'].includes(String(r).toUpperCase())
-  );
+  // Admin & Pembimbing KIR mengelola semua penilaian, rubrik, dan penguji.
+  const isAdmin = kirPengelola(user);
 
   const [tab, setTab] = useState<TabKey>('penilaian');
   const [rows, setRows] = useState<Penilaian[]>([]);

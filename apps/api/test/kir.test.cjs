@@ -570,7 +570,7 @@ test('a new assessment type starts with an empty rubric and cannot be used until
 async function dbDasar() {
   const db = new PGlite();
   await db.exec(`
-    CREATE TABLE public.roles(name text primary key);
+    CREATE TABLE public.roles(name text primary key, description text);
     INSERT INTO public.roles VALUES ('ADMIN'),('GURU'),('SISWA');
     CREATE TABLE public.role_pages(role text, page_id text, sort_order int, UNIQUE(role, page_id));
     CREATE TABLE public.menu_layout(id int primary key, layout jsonb, updated_at timestamptz);
@@ -755,6 +755,43 @@ test('migrasi kategori KKM sama dengan perhitungan aplikasi dan aman diulang', a
     const deploy = fs.readFileSync('.github/workflows/deploy.yml', 'utf8');
     assert(deploy.indexOf('20261201_kir_pendekatan.sql') < deploy.indexOf('20261202_kir_kategori_kkm.sql'));
     assert(deploy.indexOf('20261202_kir_kategori_kkm.sql') < deploy.indexOf('docker compose up -d --no-build --remove-orphans'));
+  } finally {
+    await db.close();
+  }
+});
+
+test('Pembimbing KIR setara admin di halaman KIR', async () => {
+  assert.equal(shared.kirPengelola({ roles: ['PEMBIMBING_KIR'] }), true);
+  assert.equal(shared.kirPengelola({ role: 'GURU, pembimbing_kir' }), true);
+  assert.equal(shared.kirPengelola({ roles: ['GURU'] }), false);
+  const { service, proposal, body } = await siap();
+  const pembimbing = { authId: 'pb', nama: 'Pembimbing', roles: ['GURU', 'PEMBIMBING_KIR'] };
+  const dibuat = (await service.create(body(), guru('a'))).data;
+  assert.equal((await service.list({}, pembimbing)).data.length, 1);
+  await service.detail(dibuat.id, pembimbing);
+  await service.update(dibuat.id, body({ judul: 'Diubah pembimbing' }), pembimbing);
+  const jenis = (await service.buatJenis({ nama: 'Laporan Akhir', salin_dari: proposal.id }, pembimbing)).data;
+  assert.equal(jenis.nama, 'Laporan Akhir');
+  await service.remove(dibuat.id, pembimbing);
+  await assert.rejects(service.buatJenis({ nama: 'Lain' }, guru('a')), Forbidden);
+});
+
+test('migrasi role Pembimbing KIR: role & akses halaman dibuat sekali', async () => {
+  const db = await dbDasar();
+  try {
+    const SQL_6 = fs.readFileSync('apps/api/prisma/sql/20261203_kir_pembimbing.sql', 'utf8');
+    await db.exec(SQL_1);
+    await db.exec(SQL_6);
+    await db.exec(SQL_6);
+    assert.equal((await db.query("SELECT count(*)::int AS n FROM public.roles WHERE name='PEMBIMBING_KIR'")).rows[0].n, 1);
+    assert.equal((await db.query("SELECT count(*)::int AS n FROM public.role_pages WHERE role='PEMBIMBING_KIR' AND page_id='kir'")).rows[0].n, 1);
+    // Admin mencabut akses lewat pengaturan role: deploy berikutnya tidak memberikannya lagi.
+    await db.exec("DELETE FROM public.role_pages WHERE role='PEMBIMBING_KIR'");
+    await db.exec(SQL_6);
+    assert.equal((await db.query("SELECT count(*)::int AS n FROM public.role_pages WHERE role='PEMBIMBING_KIR'")).rows[0].n, 0);
+    const deploy = fs.readFileSync('.github/workflows/deploy.yml', 'utf8');
+    assert(deploy.indexOf('20261128_kir_penilaian.sql') < deploy.indexOf('20261203_kir_pembimbing.sql'));
+    assert(deploy.indexOf('20261203_kir_pembimbing.sql') < deploy.indexOf('docker compose up -d --no-build --remove-orphans'));
   } finally {
     await db.close();
   }

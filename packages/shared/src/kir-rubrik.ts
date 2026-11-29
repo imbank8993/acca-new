@@ -512,3 +512,19 @@ export function kirRataPenguji(rows: KirPenilaianRingkas[]): Map<string, KirRata
   }
   return hasil;
 }
+
+/* ============================ PENGELOLA KIR ============================ */
+
+/**
+ * Role yang mengelola KIR sepenuhnya (semua penilaian, rubrik, jenis,
+ * pendekatan, dan daftar penguji). Pembimbing KIR setara admin, tetapi hanya
+ * untuk halaman KIR.
+ */
+export const KIR_ROLE_PENGELOLA = ['ADMIN', 'ADMINISTRATOR', 'PEMBIMBING_KIR'];
+
+export function kirPengelola(user: { roles?: unknown; role?: unknown } | null | undefined): boolean {
+  const roles = [...(Array.isArray(user?.roles) ? user!.roles : []), ...String(user?.role ?? '').split(/[,|]/)]
+    .map((r) => String(r).trim().toUpperCase())
+    .filter(Boolean);
+  return roles.some((r) => KIR_ROLE_PENGELOLA.includes(r));
+}

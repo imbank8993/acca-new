@@ -1,6 +1,6 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import { KIR_PENDEKATAN_BAWAAN, KIR_UMUM, KirRubrikError, kirDaftarIndikator, kirHitung, kirKkm, kirKodePendekatan, kirSkorMaks, kirValidasiRubrik, type KirPendekatanInfo, type RubrikData } from '@acca/shared';
+import { KIR_PENDEKATAN_BAWAAN, KIR_UMUM, KirRubrikError, kirDaftarIndikator, kirHitung, kirKkm, kirPengelola, kirKodePendekatan, kirSkorMaks, kirValidasiRubrik, type KirPendekatanInfo, type RubrikData } from '@acca/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { RUBRIK_BAWAAN } from './kir-rubrik-bawaan';
 
@@ -15,7 +15,8 @@ const optional = (v: any, label: string, max = 4000) => {
   return v.trim() || null;
 };
 const identity = (u: any) => ({ id: String(u?.authId || u?.auth_id || u?.id || ''), name: String(u?.nama || u?.name || u?.username || u?.nip || '') });
-const isAdmin = (u: any) => [...(u?.roles || []), u?.role].some((r) => ['ADMIN', 'ADMINISTRATOR'].includes(String(r).toUpperCase()));
+/** Admin & Pembimbing KIR: pengelola penuh halaman KIR. */
+const isAdmin = (u: any) => kirPengelola(u);
 const MAKS_ANGGOTA = 6;
 const PEMINATAN = ['sosiologi', 'biologi', 'bahasa', 'ekonomi', 'fisika', 'kimia', 'geografi', 'informatika', 'matematika', 'sejarah', 'peminatan', 'program', 'lintas minat', 'lanjut', 'utbk', 'snbt', 'snbp', 'tps'];
 type Siswa = { nisn: string; nama: string; kelas: string };
@@ -41,7 +42,7 @@ export class KirService {
   }
 
   private ensureAdmin(user: any) {
-    if (!isAdmin(user)) throw new ForbiddenException('Hanya admin yang dapat mengubah rubrik KIR');
+    if (!isAdmin(user)) throw new ForbiddenException('Hanya admin atau pembimbing KIR yang dapat melakukan ini');
   }
 
   private async tahunAktif() {

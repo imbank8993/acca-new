@@ -106,7 +106,7 @@ export default function PengujiTab({ onChanged }: { onChanged: (msg: string) => 
       {!rows ? (
         <div className="kir-card kir-loading"><Spinner variant="buble" size={28} /></div>
       ) : !rows.length ? (
-        <div className="kir-card kir-empty">Belum ada penguji. Hanya admin yang dapat menilai.</div>
+        <div className="kir-card kir-empty">Belum ada penguji. Hanya admin dan pembimbing KIR yang dapat menilai.</div>
       ) : isMobile ? (
         <MobileList>
           {rows.map((p) => (
