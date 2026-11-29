@@ -1,6 +1,6 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import { KIR_PENDEKATAN_BAWAAN, KIR_UMUM, KirRubrikError, kirDaftarIndikator, kirHitung, kirKodePendekatan, kirSkorMaks, kirValidasiRubrik, type KirPendekatanInfo, type RubrikData } from '@acca/shared';
+import { KIR_PENDEKATAN_BAWAAN, KIR_UMUM, KirRubrikError, kirDaftarIndikator, kirHitung, kirKkm, kirKodePendekatan, kirSkorMaks, kirValidasiRubrik, type KirPendekatanInfo, type RubrikData } from '@acca/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { RUBRIK_BAWAAN } from './kir-rubrik-bawaan';
 
@@ -483,7 +483,8 @@ export class KirService {
 
     const status = body?.status === 'Selesai' ? 'Selesai' : 'Draf';
     const data = rubrik.data as RubrikData;
-    const hasil = rubrikError(() => kirHitung(data, infoPendekatan, body?.skor, body?.skor_campuran));
+    // Kategori mengikuti KKM tingkat kelas siswa (X = 70, XI = 72).
+    const hasil = rubrikError(() => kirHitung(data, infoPendekatan, body?.skor, body?.skor_campuran, true, kirKkm(anggota.map((a) => a.kelas))));
     if (status === 'Selesai' && !hasil.lengkap)
       throw new BadRequestException(`Semua ${hasil.jumlah_indikator} indikator wajib diberi skor sebelum penilaian diselesaikan (baru ${hasil.terisi})`);
 

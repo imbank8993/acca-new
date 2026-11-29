@@ -14,6 +14,7 @@
 import * as XLSX from 'xlsx-js-style';
 import JSZip from 'jszip';
 import {
+  KIR_KKM,
   KIR_PENDEKATAN_BAWAAN,
   kirBobot,
   kirDaftarIndikator,
@@ -104,7 +105,9 @@ function lembarForm(rubrik: RubrikVersi, jenisNama: string, daftarPendekatan: Ki
     ['pendekatan', 'Pendekatan penelitian', daftarPendekatan.filter((p) => p.aktif !== false).map((p) => p.nama).join(' / ')],
     ['tanggal', 'Hari / tanggal penilaian', 'TTTT-BB-HH, mis. 2026-11-28'],
   ];
+  let selNisn = '';
   for (const [k, label, petunjuk] of identitas) {
+    if (k === 'nisn') selNisn = ref(r, 2);
     teks(r, 0, label, S.label);
     set(r, 1, { t: 's', v: '', s: S.label } as XLSX.CellObject);
     gabung(r, 0, 1);
@@ -195,9 +198,21 @@ function lembarForm(rubrik: RubrikVersi, jenisNama: string, daftarPendekatan: Ki
   const lengkap = `COUNT(${selSkor.join(',')})=${selSkor.length}`;
   const total = baris(`Total skor (maks. ${maks})`, { t: 'n', v: 0, f: selSubtotal.join('+') } as XLSX.CellObject);
   const nilai = baris('Nilai akhir = total ÷ maks × 100', { t: 's', v: '', f: `IF(${lengkap},ROUND(${total}/${maks}*100,2),"")` } as XLSX.CellObject);
+  // KKM dari tingkat kelas siswa pertama (lembar Siswa): batas kategori dibagi
+  // sama rata di atas KKM, seperti di aplikasi. Tanpa KKM dipakai batas rubrik.
+  const nisnPertama = `TRIM(LEFT(${selNisn}&",",FIND(",",${selNisn}&",")-1))`;
+  const kelasSiswa = `IFERROR(VLOOKUP(${nisnPertama},Siswa!$A:$C,3,FALSE),"")`;
+  const kkm = baris('KKM (dari kelas siswa)', {
+    t: 's',
+    v: '',
+    f: `IF(LEFT(${kelasSiswa},3)="XII","",IF(LEFT(${kelasSiswa},2)="XI",${KIR_KKM.XI},IF(LEFT(${kelasSiswa},1)="X",${KIR_KKM.X},"")))`,
+  } as XLSX.CellObject);
   const kat = [...data.kategori].sort((x, y) => y.min - x.min);
+  const n = kat.length;
+  const batas = (k: (typeof kat)[number], i: number) =>
+    n < 2 ? String(k.min) : `IF(${kkm}="",${k.min},ROUND(${kkm}+${n - 2 - i}*(100-${kkm})/${n - 1},2))`;
   const rumusKat = kat.slice(0, -1).reduceRight(
-    (acc, k) => `IF(${nilai}>=${k.min},${strRumus(k.label)},${acc})`,
+    (acc, k, i) => `IF(${nilai}>=${batas(k, i)},${strRumus(k.label)},${acc})`,
     strRumus(kat[kat.length - 1]?.label || '')
   );
   baris('Kategori', { t: 's', v: '', f: `IF(${nilai}="","",${rumusKat})` } as XLSX.CellObject);

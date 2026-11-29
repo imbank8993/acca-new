@@ -269,8 +269,44 @@ export function kirRataBulat(values: number[], skala?: KirLevel[]) {
   return best;
 }
 
-export function kirKategori(r: RubrikData, nilai: number) {
-  return r.kategori.find((k) => nilai >= k.min) || r.kategori[r.kategori.length - 1];
+/* ================================ KKM ================================== */
+
+/** KKM per tingkat kelas. Tingkat yang tidak tercantum memakai batas rubrik. */
+export const KIR_KKM: Record<string, number> = { X: 70, XI: 72 };
+
+/** Tingkat (X/XI/XII) dari nama kelas, mis. "XI C" → "XI". */
+export function kirTingkat(kelas: unknown): string | null {
+  const m = /^\s*(XII|XI|X)(?![A-Z])/i.exec(String(kelas ?? ''));
+  return m ? m[1].toUpperCase() : null;
+}
+
+/**
+ * KKM untuk satu penilaian dari kelas anggotanya (satu kelompok berasal dari
+ * satu angkatan; bila tercampur, dipakai KKM tertinggi). null = tidak ada KKM.
+ */
+export function kirKkm(kelas: unknown[] | string | null | undefined): number | null {
+  const daftar = Array.isArray(kelas) ? kelas : String(kelas ?? '').split(',');
+  const kkm = daftar.map((k) => KIR_KKM[kirTingkat(k) ?? ''] ?? null).filter((v): v is number => v != null);
+  return kkm.length ? Math.max(...kkm) : null;
+}
+
+/**
+ * Batas kategori. Dengan KKM, rentang di atas KKM dibagi sama rata
+ * (interval = (100 − KKM) / (jumlah kategori − 1)): kategori terendah di bawah
+ * KKM, kategori berikutnya mulai dari KKM, dan seterusnya. Label & keputusan
+ * tetap dari rubrik. Tanpa KKM dipakai batas di rubrik.
+ */
+export function kirBatasKategori(kategori: KirKategori[], kkm?: number | null): KirKategori[] {
+  const urut = [...kategori].sort((a, b) => b.min - a.min);
+  if (kkm == null || !Number.isFinite(kkm) || urut.length < 2) return urut;
+  const n = urut.length;
+  const interval = (100 - kkm) / (n - 1);
+  return urut.map((k, i) => ({ ...k, min: i === n - 1 ? 0 : Math.round((kkm + (n - 2 - i) * interval) * 100) / 100 }));
+}
+
+export function kirKategori(r: Pick<RubrikData, 'kategori'>, nilai: number, kkm?: number | null) {
+  const batas = kirBatasKategori(r.kategori, kkm);
+  return batas.find((k) => nilai >= k.min) || batas[batas.length - 1];
 }
 
 export interface KirHasil {
@@ -300,6 +336,8 @@ export function kirHitung(
   skorInput: unknown,
   campuranInput: unknown,
   ketat = true,
+  /** KKM kelas siswa (lihat `kirKkm`); menentukan batas kategori. */
+  kkm: number | null = null,
 ): KirHasil {
   // Pendekatan gabungan: dari info database, atau kode/nama bawaan 'campuran'.
   const gabungan = typeof pendekatan === 'object' && pendekatan
@@ -396,7 +434,7 @@ export function kirHitung(
   const skorMaks = kirSkorMaks(r);
   const total = lengkap ? Object.values(sementara).reduce((s, v) => s + v, 0) : null;
   const nilai = total == null || !skorMaks ? null : Math.round((total / skorMaks) * 10000) / 100;
-  const kat = nilai == null ? null : kirKategori(r, nilai);
+  const kat = nilai == null ? null : kirKategori(r, nilai, kkm);
   return {
     skor,
     skor_campuran: skorCampuran,

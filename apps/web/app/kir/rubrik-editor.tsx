@@ -10,6 +10,7 @@ import {
   KIR_UMUM,
   kirLabelVarian,
   kirSkala,
+  KIR_KKM,
   kirValidasiRubrik,
   type KirAspek,
   type KirLevel,
@@ -530,6 +531,11 @@ export default function RubrikEditor({
                   <section className="kir-card kir-section">
                     <h2 className="kir-h2">Kategori nilai</h2>
                     {!draft.kategori.length && <p className="kir-muted kir-small">Belum ada kategori nilai, mis. 86 = Sangat baik, 71 = Baik.</p>}
+                    <p className="kir-muted kir-small">
+                      Untuk kelas {Object.entries(KIR_KKM).map(([t, v]) => `${t} (KKM ${v})`).join(' dan ')}, batas nilai dihitung otomatis dari KKM:
+                      rentang di atas KKM dibagi sama rata, kategori terendah di bawah KKM. Nilai minimal di bawah ini dipakai untuk kelas lainnya;
+                      nama kategori dan keputusan tetap dipakai semua kelas.
+                    </p>
                     <div className="kir-ed-kat">
                       <div className="kir-ed-kat-head">
                         <span>Nilai minimal</span>

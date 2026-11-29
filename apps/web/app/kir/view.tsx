@@ -38,7 +38,7 @@ import RubrikEditor from './rubrik-editor';
 import PengujiTab from './penguji';
 import ImporModal from './impor';
 import { unduhRekap } from './excel';
-import { kirKategori, kirKunciKarya, kirRataPenguji, type KirKategori, type RubrikData } from '@acca/shared';
+import { kirKategori, kirKkm, kirKunciKarya, kirRataPenguji, type KirKategori } from '@acca/shared';
 import { errorMessage, kirApi } from './api';
 import './kir.css';
 
@@ -201,7 +201,7 @@ export default function KirView({ user }: { user: { roles?: string[]; role?: str
       const g = rata.get(kirKunciKarya(r));
       if (!g) return null;
       const kategori = jenis.find((j) => j.id === r.rubrik?.jenis_id)?.rubrik_aktif?.kategori;
-      return { ...g, kategori: kategori?.length ? kirKategori({ kategori } as RubrikData, g.rata)?.label ?? null : null };
+      return { ...g, kategori: kategori?.length ? kirKategori({ kategori }, g.rata, kirKkm(r.anggota.map((a) => a.kelas)))?.label ?? null : null };
     };
   }, [rows, jenis]);
 
@@ -617,7 +617,10 @@ function KirForm({
     () => pendekatanList.find((p) => p.kode === f.pendekatan) || { kode: f.pendekatan, nama: f.pendekatan, gabungan: f.pendekatan === 'campuran' },
     [pendekatanList, f.pendekatan]
   );
-  const hasil = useMemo(() => kirHitung(data, infoPendekatan, f.skor, f.skor_campuran, false), [data, infoPendekatan, f.skor, f.skor_campuran]);
+  const hasil = useMemo(
+    () => kirHitung(data, infoPendekatan, f.skor, f.skor_campuran, false, kirKkm(f.anggota.map((a) => a.kelas))),
+    [data, infoPendekatan, f.skor, f.skor_campuran, f.anggota]
+  );
   const adaSkor = Object.values(f.skor).some((v) => typeof v === 'number') || Object.keys(f.skor_campuran).length > 0;
   const versiAktif = jenis.rubrik_aktif;
   const berubah = useMemo(

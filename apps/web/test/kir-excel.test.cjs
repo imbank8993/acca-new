@@ -123,3 +123,19 @@ test('file selain template KIR ditolak', async () => {
   await assert.rejects(bacaTemplate(f, async () => rubrik, roster), /bukan template/);
   await assert.rejects(bacaTemplate({ ...f, name: 'a.csv' }, async () => rubrik, roster), /xlsx/);
 });
+
+test('rumus kategori di template mengikuti KKM kelas siswa', async () => {
+  const wb = XLSX.read(Buffer.from(await buatTemplate(rubrik, 'Proposal KIR', roster)), { type: 'buffer' });
+  const ws = wb.Sheets['Penilaian 1'];
+  const sel = Object.keys(ws).filter((k) => !k.startsWith('!'));
+  const kanan = (k) => { const c = XLSX.utils.decode_cell(k); return XLSX.utils.encode_cell({ r: c.r, c: C_ISI }); };
+  const label = (t) => sel.find((k) => ws[k].v === t && ws[kanan(k)]?.f);
+  const kkm = kanan(label('KKM (dari kelas siswa)'));
+  assert.match(ws[kkm].f, /VLOOKUP\(.*Siswa!\$A:\$C,3,FALSE\)/);
+  assert.match(ws[kkm].f, /"XI",72/);
+  assert.match(ws[kkm].f, /"X",70/);
+  const f = ws[kanan(label('Kategori'))].f;
+  assert(f.includes(`IF(${kkm}="",86,ROUND(${kkm}+2*(100-${kkm})/3,2))`), f);
+  assert(f.includes(`IF(${kkm}="",71,ROUND(${kkm}+1*(100-${kkm})/3,2))`), f);
+  assert(f.includes(`IF(${kkm}="",56,ROUND(${kkm}+0*(100-${kkm})/3,2))`), f);
+});

@@ -704,3 +704,58 @@ test('rata-rata beberapa penguji per karya', () => {
   const dobel = shared.kirRataPenguji([...rows.slice(0, 2), { ...rows[0], id: 'f', nilai_akhir: 60 }]);
   assert.equal(dobel.get(shared.kirKunciKarya(rows[0])).rata, 80.5);
 });
+
+const KAT4 = [
+  { min: 86, label: 'Sangat baik', keputusan: 'a' },
+  { min: 71, label: 'Baik', keputusan: 'b' },
+  { min: 56, label: 'Cukup', keputusan: 'c' },
+  { min: 0, label: 'Perlu perbaikan besar', keputusan: 'd' },
+];
+
+test('KKM per tingkat menentukan batas kategori', () => {
+  assert.equal(shared.kirTingkat('XI C'), 'XI');
+  assert.equal(shared.kirTingkat('X A'), 'X');
+  assert.equal(shared.kirTingkat('XII IPA 1'), 'XII');
+  assert.equal(shared.kirKkm('X A, X B'), 70);
+  assert.equal(shared.kirKkm(['XI C', 'XI D']), 72);
+  assert.equal(shared.kirKkm('XII A'), null);
+  assert.deepEqual(shared.kirBatasKategori(KAT4, 70).map((k) => k.min), [90, 80, 70, 0]);
+  assert.deepEqual(shared.kirBatasKategori(KAT4, 72).map((k) => k.min), [90.67, 81.33, 72, 0]);
+  assert.deepEqual(shared.kirBatasKategori(KAT4, null).map((k) => k.min), [86, 71, 56, 0]);
+  const kat = (n, kkm) => shared.kirKategori({ kategori: KAT4 }, n, kkm).label;
+  assert.equal(kat(69.99, 70), 'Perlu perbaikan besar');
+  assert.equal(kat(70, 70), 'Cukup');
+  assert.equal(kat(71, 72), 'Perlu perbaikan besar');
+  assert.equal(kat(81.25, 72), 'Cukup');
+  assert.equal(kat(81.33, 72), 'Baik');
+  assert.equal(kat(90.67, 72), 'Sangat baik');
+  assert.equal(kat(88.75, 72), 'Baik');
+  assert.equal(kat(88.75, null), 'Sangat baik');
+});
+
+test('migrasi kategori KKM sama dengan perhitungan aplikasi dan aman diulang', async () => {
+  const db = await dbDasar();
+  try {
+    for (const sql of [SQL_1, SQL_2, SQL_3, SQL_4]) await db.exec(sql);
+    const SQL_5 = fs.readFileSync('apps/api/prisma/sql/20261202_kir_kategori_kkm.sql', 'utf8');
+    const j = (await db.query("INSERT INTO public.kir_jenis(nama) VALUES ('Proposal') RETURNING id")).rows[0].id;
+    const r = (await db.query("INSERT INTO public.kir_rubrik(jenis_id, versi, data, aktif, dibuat_oleh) VALUES ($1, 1, $2, true, 'x') RETURNING id", [j, JSON.stringify({ kategori: KAT4 })])).rows[0].id;
+    const kasus = [['X A', 69.99], ['X A', 70], ['X B', 90], ['XI C', 71], ['XI C, XI D', 81.25], ['XI D', 81.33], ['XI D', 90.67], ['XI C', 88.75], ['XII A', 88.75], ['XII A', 60]];
+    for (const [kelas, nilai] of kasus)
+      await db.query("INSERT INTO public.kir_penilaian(rubrik_id, kelas, judul, pendekatan, skor_maks, nilai_akhir, kategori, penilai_id, penilai_nama, updated_at) VALUES ($1,$2,'J','rnd',80,$3,'lama','a','G','2026-01-01')", [r, kelas, nilai]);
+    await db.query("INSERT INTO public.kir_penilaian(rubrik_id, kelas, judul, pendekatan, skor_maks, penilai_id, penilai_nama) VALUES ($1,'X A','Draf','rnd',80,'a','G')", [r]);
+    await db.exec(SQL_5);
+    await db.exec(SQL_5);
+    const rows = (await db.query("SELECT kelas, nilai_akhir::float AS n, kategori, (updated_at = '2026-01-01'::timestamptz) AS tetap FROM public.kir_penilaian WHERE nilai_akhir IS NOT NULL ORDER BY created_at, ctid")).rows;
+    for (const row of rows) {
+      assert.equal(row.kategori, shared.kirKategori({ kategori: KAT4 }, row.n, shared.kirKkm(row.kelas)).label, `${row.kelas} ${row.n}`);
+      assert.equal(row.tetap, true);
+    }
+    assert.equal((await db.query("SELECT kategori FROM public.kir_penilaian WHERE judul='Draf'")).rows[0].kategori, null);
+    const deploy = fs.readFileSync('.github/workflows/deploy.yml', 'utf8');
+    assert(deploy.indexOf('20261201_kir_pendekatan.sql') < deploy.indexOf('20261202_kir_kategori_kkm.sql'));
+    assert(deploy.indexOf('20261202_kir_kategori_kkm.sql') < deploy.indexOf('docker compose up -d --no-build --remove-orphans'));
+  } finally {
+    await db.close();
+  }
+});

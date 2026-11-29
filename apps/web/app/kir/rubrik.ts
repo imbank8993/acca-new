@@ -6,6 +6,7 @@
 import type { RubrikData } from '@acca/shared';
 
 export {
+  KIR_KKM,
   KIR_PENDEKATAN_BAWAAN,
   KIR_UMUM,
   kirBobot,
@@ -13,6 +14,8 @@ export {
   kirMaksAspek,
   kirSkala,
   kirHitung,
+  kirBatasKategori,
+  kirKkm,
   kirKodePendekatan,
   kirLabelVarian,
   kirSkorMaks,

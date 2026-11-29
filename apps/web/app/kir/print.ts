@@ -1,4 +1,4 @@
-import { KIR_PENDEKATAN_BAWAAN, kirBobot, kirKodePendekatan, kirLabelVarian, kirDaftarIndikator, kirMaksAspek, kirSkala, kirVarianCampuran, kirVarianUntuk, type KirPendekatanInfo, type KirVarian, type RubrikVersi } from './rubrik';
+import { KIR_PENDEKATAN_BAWAAN, kirBatasKategori, kirBobot, kirKkm, kirKodePendekatan, kirLabelVarian, kirDaftarIndikator, kirMaksAspek, kirSkala, kirVarianCampuran, kirVarianUntuk, type KirPendekatanInfo, type KirVarian, type RubrikVersi } from './rubrik';
 import type { Penilaian } from './view';
 
 const esc = (v: unknown) =>
@@ -54,10 +54,14 @@ export function cetakPenilaian(r: Penilaian, rubrik: RubrikVersi, daftarPendekat
   const rekap = data.aspek
     .map((a, ai) => `<tr><td>${esc(a.kode)}. ${esc(a.nama)}</td><td class="c">${r.subtotal?.[a.kode] ?? ''}</td><td class="c">${kirMaksAspek(data, ai)}</td></tr>`)
     .join('');
-  const kategoriRows = data.kategori
+  // Rentang kategori mengikuti KKM tingkat kelas siswa (X = 70, XI = 72).
+  const kkm = kirKkm(r.anggota.map((a) => a.kelas));
+  const batasKategori = kirBatasKategori(data.kategori, kkm);
+  const fmt = (v: number) => v.toLocaleString('id-ID', { maximumFractionDigits: 2 });
+  const kategoriRows = batasKategori
     .map((k, i) => {
-      const atas = i === 0 ? 100 : data.kategori[i - 1].min;
-      const rentang = i === 0 ? `${k.min}–100` : k.min === 0 ? `Kurang dari ${atas}` : `${k.min}–<${atas}`;
+      const atas = i === 0 ? 100 : batasKategori[i - 1].min;
+      const rentang = i === 0 ? `${fmt(k.min)}–100` : k.min === 0 ? `Kurang dari ${fmt(atas)}` : `${fmt(k.min)}–<${fmt(atas)}`;
       return `<tr${k.label === r.kategori ? ' class="pilih"' : ''}><td>${esc(rentang)}</td><td>${esc(k.label)}</td><td>${esc(k.keputusan)}</td></tr>`;
     })
     .join('');
@@ -109,7 +113,7 @@ ${aspekHtml}
   <tr><td><b>Total</b></td><td class="c"><b>${r.total ?? ''}</b></td><td class="c">${r.skor_maks}</td></tr>
 </table>
 <p class="sub">Nilai akhir = (total skor ÷ ${r.skor_maks}) × 100 = ${nilai || '________'}${kat ? ` &nbsp;→&nbsp; ${esc(kat.label)}${kat.keputusan ? ` (${esc(kat.keputusan)})` : ''}` : ''}</p>
-<table style="margin-top:8px"><tr><th style="text-align:left">Rentang nilai</th><th>Kategori</th><th>Keputusan</th></tr>${kategoriRows}</table>
+<table style="margin-top:8px"><tr><th style="text-align:left">Rentang nilai${kkm != null ? ` (KKM ${kkm})` : ''}</th><th>Kategori</th><th>Keputusan</th></tr>${kategoriRows}</table>
 <h3>Catatan dan Umpan Balik</h3>
 <table class="fb">
   <tr><td>Kekuatan proposal</td><td>${multiline(r.kekuatan)}</td></tr>

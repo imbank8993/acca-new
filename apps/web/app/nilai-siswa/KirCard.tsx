@@ -4,7 +4,7 @@ import { Fragment, useEffect, useMemo, useState } from 'react';
 import { Modal, ModalBody, ModalFooter, ModalDetailGrid, ModalDetailField } from '@/components/ui/Modal';
 import Button from '@/components/ui/Button';
 import { ActionButton } from '@/components/ui/ActionButtons';
-import { kirKategori, kirKunciKarya, kirMaksAspek, kirRataPenguji } from '@acca/shared';
+import { kirKategori, kirKkm, kirKunciKarya, kirMaksAspek, kirRataPenguji } from '@acca/shared';
 import { cetakPenilaian } from '@/app/kir/print';
 import type { Penilaian } from '@/app/kir/view';
 import type { KirPendekatanInfo, RubrikVersi } from '@/app/kir/rubrik';
@@ -55,7 +55,7 @@ export default function KirCard({ nisn, tahunAjaran }: { nisn: string; tahunAjar
     const kelompok = [...urut].map(([kunci, isi]) => {
       const g = rata.get(kunci);
       const gabungan = g && g.jumlah > 1 ? g : null;
-      return { kunci, isi, gabungan, kategori: gabungan ? kirKategori(isi[0].rubrik.data, gabungan.rata)?.label ?? null : null };
+      return { kunci, isi, gabungan, kategori: gabungan ? kirKategori(isi[0].rubrik.data, gabungan.rata, kirKkm(isi[0].anggota.map((a) => a.kelas)))?.label ?? null : null };
     });
     return { tampil, kelompok };
   }, [rows, tahunAjaran]);
