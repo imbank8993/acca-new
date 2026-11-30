@@ -4,6 +4,8 @@ import { useEffect, useState, useCallback, useMemo } from 'react';
 import { mutate } from 'swr';
 import { MENU_GROUPS, PAGE_LABELS, type MenuGroupDef, humanize } from '@/lib/sidebar-menu';
 import { PageLoader } from '@/components/ui/Spinner';
+import { RiArrowDropDownFill } from 'react-icons/ri';
+import Swal from 'sweetalert2';
 
 interface MaintenanceSetting {
     id: number;
@@ -34,12 +36,13 @@ interface PageItem {
     isFromMenu: boolean;
 }
 
-interface MainGroupDef {
-    id: 'menu_pages' | 'other_pages';
-    title: string;
-    subtitle: string;
+interface ViewGroup {
+    id: string;
+    label: string;
     icon: string;
     items: PageItem[];
+    total: number;
+    locked: number;
 }
 
 // Halaman yang key maintenance-nya berbeda dari pola default `maintenance_<id>`.
@@ -60,10 +63,12 @@ export default function MaintenanceTab({ user }: { user?: any }) {
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState<string | null>(null);
     const [snackbar, setSnackbar] = useState<{ msg: string; type: 'success' | 'error' } | null>(null);
-    const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set(['menu_pages', 'other_pages']));
+    // Grup "Di luar Susun Menu" berisi banyak rute internal — tertutup di awal
+    const [collapsed, setCollapsed] = useState<Set<string>>(new Set(['other']));
+    const [filter, setFilter] = useState<'all' | 'locked'>('all');
+    const [bulkBusy, setBulkBusy] = useState(false);
     const [searchQuery, setSearchQuery] = useState('');
     const [discoveredPages, setDiscoveredPages] = useState<DiscoveredPage[]>([]);
-    const [hasAutoExpanded, setHasAutoExpanded] = useState(false);
 
     // Sumber susunan halaman — SAMA dengan tab "Susun Menu" (lib/sidebar-menu + /api/menu-layout)
     const [menuGroups, setMenuGroups] = useState<MenuGroupDef[]>([]);
@@ -350,98 +355,113 @@ export default function MaintenanceTab({ user }: { user?: any }) {
         }
     }, [loading, settingsTerbaca, settings, menuPages, otherPages, fetchSettings]);
 
-    // Auto-expand kedua kelompok saat awal
-    useEffect(() => {
-        if (!loading && !hasAutoExpanded) {
-            setHasAutoExpanded(true);
-            setExpandedGroups(new Set(['menu_pages', 'other_pages']));
-        }
-    }, [loading, hasAutoExpanded]);
-
-    // Filter berdasarkan pencarian
-    const filteredGroups = useMemo<MainGroupDef[]>(() => {
+    // Kelompok tampilan: mengikuti grup di Susun Menu, lalu satu grup "Di luar Susun Menu"
+    const groups = useMemo<ViewGroup[]>(() => {
         const q = searchQuery.toLowerCase().trim();
-
-        const filterItems = (items: PageItem[]) => {
-            if (!q) return items;
-            return items.filter(item =>
+        const match = (item: PageItem) => {
+            if (filter === 'locked' && item.setting.value !== 'true') return false;
+            if (!q) return true;
+            return (
                 item.label.toLowerCase().includes(q) ||
                 item.setting.key.toLowerCase().includes(q) ||
-                (item.pageId && item.pageId.toLowerCase().includes(q)) ||
-                (item.groupLabel && item.groupLabel.toLowerCase().includes(q)) ||
-                (item.setting.description && item.setting.description.toLowerCase().includes(q))
+                (item.pageId?.toLowerCase().includes(q) ?? false) ||
+                (item.path?.toLowerCase().includes(q) ?? false) ||
+                (item.groupLabel?.toLowerCase().includes(q) ?? false)
             );
         };
 
-        const items1 = filterItems(menuPages);
-        const items2 = filterItems(otherPages);
-
-        return [
-            {
-                id: 'menu_pages',
-                title: 'Halaman Utama (Tercatat di Susun Menu)',
-                subtitle: 'Halaman yang disusun dan aktif pada menu navigasi aplikasi',
-                icon: 'fa-list-check',
-                items: items1
-            },
-            {
-                id: 'other_pages',
-                title: 'Halaman Lainnya (Tidak Tercatat di Susun Menu)',
-                subtitle: 'Halaman rute internal, fitur pendukung, dan halaman yang belum dikelompokkan',
-                icon: 'fa-layer-group',
-                items: items2
+        const out: ViewGroup[] = [];
+        const byId = new Map<string, ViewGroup>();
+        menuPages.forEach(item => {
+            if (!match(item)) return;
+            const id = `menu:${item.groupLabel || '-'}`;
+            let g = byId.get(id);
+            if (!g) {
+                g = { id, label: item.groupLabel || 'Menu', icon: item.groupIcon || 'fa-folder', items: [], total: 0, locked: 0 };
+                byId.set(id, g);
+                out.push(g);
             }
-        ];
-    }, [menuPages, otherPages, searchQuery]);
+            g.items.push(item);
+        });
+        const others = otherPages.filter(match);
+        if (others.length) {
+            out.push({ id: 'other', label: 'Di luar Susun Menu', icon: 'fa-layer-group', items: others, total: 0, locked: 0 });
+        }
 
-    const handleToggle = async (setting: MaintenanceSetting) => {
+        // Hitungan per grup selalu dari data penuh, bukan hasil filter
+        out.forEach(g => {
+            const full = g.id === 'other'
+                ? otherPages
+                : menuPages.filter(i => `menu:${i.groupLabel || '-'}` === g.id);
+            g.total = full.length;
+            g.locked = full.filter(i => i.setting.value === 'true').length;
+        });
+        return out;
+    }, [menuPages, otherPages, searchQuery, filter]);
+
+    const putSetting = async (setting: MaintenanceSetting, patch: Partial<MaintenanceSetting>) => {
+        const next = { ...setting, ...patch };
+        const res = await fetch('/api/site-settings', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                key: next.key,
+                value: next.value,
+                label: next.label,
+                message: next.message || `Halaman ${next.label} sedang dalam pemeliharaan`,
+                description: next.description || `Halaman ${next.label}`
+            }),
+        });
+        const json = await res.json();
+        if (!json.ok) throw new Error(json.message || json.error || 'Gagal menyimpan');
+        setSettings(prev => prev.some(s => s.key === next.key)
+            ? prev.map(s => s.key === next.key ? { ...s, ...patch } : s)
+            : [...prev, { ...next, id: json.data?.id || Date.now() }]);
+    };
+
+    const handleToggle = async (item: PageItem) => {
+        const setting = item.setting;
+        const newValue = setting.value === 'true' ? 'false' : 'true';
         setSaving(setting.key);
         try {
-            const newValue = setting.value === 'true' ? 'false' : 'true';
-            const res = await fetch('/api/site-settings', {
-                method: 'PUT',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    key: setting.key,
-                    value: newValue,
-                    label: setting.label,
-                    message: setting.message || `Halaman ${setting.label} sedang dalam pemeliharaan`,
-                    description: setting.description || `Halaman ${setting.label}`
-                }),
-            });
-            const json = await res.json();
-            if (json.ok) {
-                setSettings(prev => {
-                    const exists = prev.some(s => s.key === setting.key);
-                    if (exists) {
-                        return prev.map(s => s.key === setting.key ? { ...s, value: newValue } : s);
-                    } else {
-                        return [...prev, { ...setting, value: newValue, id: json.data?.id || Date.now() }];
-                    }
-                });
-                mutate('maintenance-banner-data');
-                showSnackbar(`${setting.label} ${newValue === 'true' ? 'dikunci (Maintenance ON)' : 'dibuka (Maintenance OFF)'}`, 'success');
-            } else {
-                showSnackbar(json.message || json.error || 'Gagal mengubah status', 'error');
-            }
-        } catch {
-            showSnackbar('Terjadi kesalahan koneksi', 'error');
+            await putSetting(setting, { value: newValue });
+            mutate('maintenance-banner-data');
+            showSnackbar(`${item.label} ${newValue === 'true' ? 'dikunci' : 'dibuka kembali'}`, 'success');
+        } catch (e) {
+            showSnackbar(e instanceof Error && e.message ? e.message : 'Terjadi kesalahan koneksi', 'error');
         } finally {
             setSaving(null);
         }
     };
 
-    const toggleGroup = (groupId: string) => {
-        setExpandedGroups(prev => {
-            const next = new Set(prev);
-            if (next.has(groupId)) next.delete(groupId);
-            else next.add(groupId);
-            return next;
+    const unlockAll = async () => {
+        const locked = [...menuPages, ...otherPages].filter(i => i.setting.value === 'true');
+        if (!locked.length) return;
+        const answer = await Swal.fire({
+            title: 'Buka semua halaman?',
+            text: `${locked.length} halaman yang sedang dikunci akan dibuka kembali untuk semua pengguna.`,
+            icon: 'question',
+            showCancelButton: true,
+            confirmButtonText: 'Buka semua',
+            cancelButtonText: 'Batal',
         });
+        if (!answer.isConfirmed) return;
+        setBulkBusy(true);
+        const results = await Promise.allSettled(locked.map(i => putSetting(i.setting, { value: 'false' })));
+        setBulkBusy(false);
+        mutate('maintenance-banner-data');
+        const failed = results.filter(r => r.status === 'rejected').length;
+        if (failed) showSnackbar(`${locked.length - failed} dibuka, ${failed} gagal`, 'error');
+        else showSnackbar(`${locked.length} halaman dibuka kembali`, 'success');
+        if (filter === 'locked') setFilter('all');
     };
 
-    const getLockedCount = (items: PageItem[]) => {
-        return items.filter(i => i.setting.value === 'true').length;
+    const toggleCollapsed = (id: string) => {
+        setCollapsed(prev => {
+            const next = new Set(prev);
+            if (next.has(id)) next.delete(id); else next.add(id);
+            return next;
+        });
     };
 
     const startEditMessage = (item: PageItem) => {
@@ -449,1024 +469,348 @@ export default function MaintenanceTab({ user }: { user?: any }) {
         setEditingMsg(item.setting.message || `Halaman ${item.label} sedang dalam pemeliharaan`);
     };
 
-    const cancelEditMessage = () => {
-        setEditingKey(null);
-        setEditingMsg('');
-    };
-
     const saveMessage = async (item: PageItem) => {
-        if (!editingMsg.trim()) return;
+        const msg = editingMsg.trim();
+        if (!msg) return;
         setSavingMsg(true);
         try {
-            const res = await fetch('/api/site-settings', {
-                method: 'PUT',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    key: item.setting.key,
-                    value: item.setting.value,
-                    label: item.setting.label,
-                    message: editingMsg.trim(),
-                    description: item.setting.description
-                }),
-            });
-            const json = await res.json();
-            if (json.ok) {
-                setSettings(prev => {
-                    const exists = prev.some(s => s.key === item.setting.key);
-                    if (exists) {
-                        return prev.map(s => s.key === item.setting.key ? { ...s, message: editingMsg.trim() } : s);
-                    } else {
-                        return [...prev, { ...item.setting, message: editingMsg.trim(), id: json.data?.id || Date.now() }];
-                    }
-                });
-                mutate('maintenance-banner-data');
-                showSnackbar(`Pesan maintenance untuk ${item.label} berhasil disimpan`, 'success');
-                setEditingKey(null);
-            } else {
-                showSnackbar(json.message || json.error || 'Gagal menyimpan pesan', 'error');
-            }
-        } catch {
-            showSnackbar('Terjadi kesalahan', 'error');
+            await putSetting(item.setting, { message: msg });
+            mutate('maintenance-banner-data');
+            showSnackbar('Pesan pemeliharaan disimpan', 'success');
+            setEditingKey(null);
+        } catch (e) {
+            showSnackbar(e instanceof Error && e.message ? e.message : 'Gagal menyimpan pesan', 'error');
         } finally {
             setSavingMsg(false);
         }
     };
 
-    const totalMenuLocked = getLockedCount(menuPages);
-    const totalOtherLocked = getLockedCount(otherPages);
-    const totalLockedAll = totalMenuLocked + totalOtherLocked;
-    const totalPagesAll = menuPages.length + otherPages.length;
-    const searchResultTotal = searchQuery.trim()
-        ? filteredGroups.reduce((acc, g) => acc + g.items.length, 0)
-        : null;
+    const totalLocked = useMemo(
+        () => [...menuPages, ...otherPages].filter(i => i.setting.value === 'true').length,
+        [menuPages, otherPages]
+    );
+    const totalPages = menuPages.length + otherPages.length;
+    const isFiltering = !!searchQuery.trim() || filter === 'locked';
 
     if (loading) {
         return <PageLoader minHeight="300px" variant="buble" />;
     }
 
     return (
-        <div className="mt-container">
-            {/* Banner Informasi */}
-            <div className="mt-info">
-                <i className="bi bi-shield-lock-fill"></i>
-                <div className="mt-info-text">
-                    <strong>Mode Pemeliharaan (Maintenance) Halaman</strong>
-                    <span>Kunci halaman untuk membatasi akses pengguna biasa dengan pesan pemeliharaan. Administrator tetap dapat membuka dan mengakses seluruh halaman.</span>
+        <div className="mtn">
+            <div className="mtn__card">
+                {/* Kepala */}
+                <div className="mtn__head">
+                    <div className="mtn__titleBlock">
+                        <div className="mtn__title">Mode Pemeliharaan</div>
+                        <div className="mtn__muted">
+                            Halaman yang dikunci menampilkan pesan pemeliharaan. Admin tetap dapat mengakses semua halaman.
+                        </div>
+                    </div>
+                    <div className={`mtn__status ${totalLocked ? 'isLocked' : ''}`}>
+                        <i className={`fa-solid ${totalLocked ? 'fa-lock' : 'fa-circle-check'}`}></i>
+                        {totalLocked ? `${totalLocked} dari ${totalPages} halaman dikunci` : 'Semua halaman dapat diakses'}
+                    </div>
                 </div>
-            </div>
 
-            {/* Quick Stats Bar */}
-            <div className="mt-stats-bar">
-                <div className="mt-stat-item">
-                    <span className="mt-stat-icon blue"><i className="fa-solid fa-list-check"></i></span>
-                    <div className="mt-stat-info">
-                        <span className="mt-stat-label">Susun Menu</span>
-                        <span className="mt-stat-val">{menuPages.length} halaman</span>
+                {/* Alat */}
+                <div className="mtn__tools">
+                    <label className="mtn__search">
+                        <i className="bi bi-search"></i>
+                        <input
+                            type="text"
+                            placeholder="Cari halaman..."
+                            value={searchQuery}
+                            onChange={(e) => setSearchQuery(e.target.value)}
+                        />
+                        {searchQuery && (
+                            <button type="button" className="mtn__clear" onClick={() => setSearchQuery('')} aria-label="Hapus pencarian">
+                                <i className="bi bi-x-lg"></i>
+                            </button>
+                        )}
+                    </label>
+                    <div className="mtn__seg" role="tablist">
+                        <button type="button" className={filter === 'all' ? 'isOn' : ''} onClick={() => setFilter('all')}>
+                            Semua
+                        </button>
+                        <button type="button" className={filter === 'locked' ? 'isOn' : ''} onClick={() => setFilter('locked')}>
+                            Dikunci{totalLocked > 0 && <span className="mtn__pill">{totalLocked}</span>}
+                        </button>
                     </div>
-                </div>
-                <div className="mt-stat-item">
-                    <span className="mt-stat-icon purple"><i className="fa-solid fa-layer-group"></i></span>
-                    <div className="mt-stat-info">
-                        <span className="mt-stat-label">Luar Menu</span>
-                        <span className="mt-stat-val">{otherPages.length} halaman</span>
-                    </div>
-                </div>
-                <div className="mt-stat-item">
-                    <span className={`mt-stat-icon ${totalLockedAll > 0 ? 'red' : 'green'}`}>
-                        <i className={`fa-solid ${totalLockedAll > 0 ? 'fa-lock' : 'fa-lock-open'}`}></i>
-                    </span>
-                    <div className="mt-stat-info">
-                        <span className="mt-stat-label">Status Terkunci</span>
-                        <span className="mt-stat-val">
-                            {totalLockedAll > 0 ? `${totalLockedAll} terkunci` : 'Semua aktif'}
-                        </span>
-                    </div>
-                </div>
-            </div>
-
-            {/* Search & Action Bar */}
-            <div className="mt-search">
-                <i className="bi bi-search"></i>
-                <input
-                    type="text"
-                    placeholder="Cari berdasarkan nama halaman, ID rute, grup menu..."
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                />
-                {searchQuery && (
-                    <button className="mt-search-clear" onClick={() => setSearchQuery('')} title="Hapus pencarian">
-                        <i className="bi bi-x-lg"></i>
+                    {totalLocked > 0 && (
+                        <button type="button" className="mtn__ghostBtn" onClick={unlockAll} disabled={bulkBusy}>
+                            <i className={`fa-solid ${bulkBusy ? 'fa-spinner fa-spin' : 'fa-lock-open'}`}></i>
+                            <span>Buka semua</span>
+                        </button>
+                    )}
+                    <button type="button" className="mtn__iconBtn" onClick={reloadAll} title="Muat ulang" aria-label="Muat ulang">
+                        <i className="bi bi-arrow-clockwise"></i>
                     </button>
-                )}
-                {searchResultTotal !== null && (
-                    <span className="mt-search-count">{searchResultTotal} hasil</span>
-                )}
-                <button className="mt-btn-reload" onClick={reloadAll} title="Muat ulang susunan menu & status maintenance">
-                    <i className="bi bi-arrow-clockwise"></i>
-                    <span>Muat Ulang</span>
-                </button>
-            </div>
+                </div>
 
-            {/* 2 KELOMPOK UTAMA */}
-            <div className="mt-list">
-                {filteredGroups.map((group) => {
-                    const lockedCount = getLockedCount(group.items);
-                    const isExpanded = expandedGroups.has(group.id);
-                    const isGroup1 = group.id === 'menu_pages';
+                {/* Daftar */}
+                <div className="mtn__list">
+                    {groups.length === 0 ? (
+                        <div className="mtn__empty">
+                            <i className={`fa-solid ${filter === 'locked' && !searchQuery ? 'fa-circle-check' : 'fa-magnifying-glass'}`}></i>
+                            <span>
+                                {filter === 'locked' && !searchQuery
+                                    ? 'Tidak ada halaman yang sedang dikunci.'
+                                    : 'Tidak ada halaman yang cocok.'}
+                            </span>
+                        </div>
+                    ) : groups.map(group => {
+                        const isCollapsed = collapsed.has(group.id) && !isFiltering;
+                        return (
+                            <section key={group.id} className="mtn__group">
+                                <button
+                                    type="button"
+                                    className="mtn__groupHead"
+                                    onClick={() => toggleCollapsed(group.id)}
+                                    aria-expanded={!isCollapsed}
+                                >
+                                    <RiArrowDropDownFill size={22} aria-hidden="true" className={`mtn__caret ${isCollapsed ? 'isCollapsed' : ''}`} />
+                                    <i className={`fa-solid ${group.icon} mtn__groupIcon`}></i>
+                                    <span className="mtn__groupName">{group.label}</span>
+                                    {group.locked > 0 && <span className="mtn__tag mtn__tag--lock">{group.locked} dikunci</span>}
+                                    <span className="mtn__count">{group.total}</span>
+                                </button>
 
-                    return (
-                        <div key={group.id} className={`mt-group ${isGroup1 ? 'group-menu' : 'group-other'}`}>
-                            <button
-                                className="mt-group-header"
-                                onClick={() => toggleGroup(group.id)}
-                                type="button"
-                            >
-                                <div className="mt-group-left">
-                                    <i className={`bi ${isExpanded ? 'bi-chevron-down' : 'bi-chevron-right'} mt-group-chevron`}></i>
-                                    <span className={`mt-group-iconWrap ${isGroup1 ? 'icon-menu' : 'icon-other'}`}>
-                                        <i className={`fa-solid ${group.icon}`}></i>
-                                    </span>
-                                    <div className="mt-group-titleWrap">
-                                        <div className="mt-group-titleRow">
-                                            <span className="mt-group-title">{group.title}</span>
-                                            {lockedCount > 0 && (
-                                                <span className="mt-group-badge">{lockedCount} dikunci</span>
+                                {!isCollapsed && group.items.map(item => {
+                                    const setting = item.setting;
+                                    const isLocked = setting.value === 'true';
+                                    const isSaving = saving === setting.key || bulkBusy;
+                                    const isEditing = editingKey === item.key;
+                                    const message = setting.message || `Halaman ${item.label} sedang dalam pemeliharaan`;
+                                    return (
+                                        <div key={item.key} className={`mtn__row ${isLocked ? 'isLocked' : ''}`}>
+                                            <div className="mtn__rowMain">
+                                                <div className="mtn__rowText">
+                                                    <span className="mtn__rowLabel">
+                                                        {isLocked && <i className="fa-solid fa-lock mtn__lockIcon" aria-hidden="true"></i>}
+                                                        {item.label}
+                                                    </span>
+                                                    <span className="mtn__path">{item.path || `/${item.pageId}`}</span>
+                                                </div>
+                                                <button
+                                                    type="button"
+                                                    role="switch"
+                                                    aria-checked={isLocked}
+                                                    aria-label={`${isLocked ? 'Buka' : 'Kunci'} ${item.label}`}
+                                                    title={isLocked ? 'Klik untuk membuka halaman' : 'Klik untuk mengunci halaman'}
+                                                    className={`mtn__switch ${isLocked ? 'isOn' : ''}`}
+                                                    onClick={() => handleToggle(item)}
+                                                    disabled={isSaving}
+                                                />
+                                            </div>
+
+                                            {isLocked && !isEditing && (
+                                                <button type="button" className="mtn__msg" onClick={() => startEditMessage(item)} title="Ubah pesan">
+                                                    <span className="mtn__msgText">“{message}”</span>
+                                                    <i className="bi bi-pencil"></i>
+                                                </button>
+                                            )}
+
+                                            {isLocked && isEditing && (
+                                                <div className="mtn__edit">
+                                                    <textarea
+                                                        className="mtn__textarea"
+                                                        value={editingMsg}
+                                                        onChange={(e) => setEditingMsg(e.target.value)}
+                                                        onKeyDown={(e) => {
+                                                            if (e.key === 'Escape') setEditingKey(null);
+                                                            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) saveMessage(item);
+                                                        }}
+                                                        rows={2}
+                                                        autoFocus
+                                                        placeholder="Pesan yang dilihat pengguna..."
+                                                    />
+                                                    <div className="mtn__editActions">
+                                                        <span className="mtn__muted">Ctrl+Enter untuk simpan</span>
+                                                        <button type="button" className="mtn__linkBtn" onClick={() => setEditingKey(null)} disabled={savingMsg}>
+                                                            Batal
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            className="mtn__primaryBtn"
+                                                            onClick={() => saveMessage(item)}
+                                                            disabled={savingMsg || !editingMsg.trim()}
+                                                        >
+                                                            {savingMsg ? 'Menyimpan...' : 'Simpan'}
+                                                        </button>
+                                                    </div>
+                                                </div>
                                             )}
                                         </div>
-                                        <span className="mt-group-subtitle">{group.subtitle}</span>
-                                    </div>
-                                </div>
-                                <div className="mt-group-right">
-                                    <span className="mt-group-count">{group.items.length} halaman</span>
-                                </div>
-                            </button>
-
-                            {isExpanded && (
-                                <div className="mt-group-items">
-                                    {group.items.length === 0 ? (
-                                        <div className="mt-empty-group">
-                                            <i className="bi bi-search"></i>
-                                            <span>Tidak ada halaman yang cocok dengan pencarian</span>
-                                        </div>
-                                    ) : (
-                                        group.items.map((item) => {
-                                            const setting = item.setting;
-                                            const isLocked = setting.value === 'true';
-                                            const isSaving = saving === setting.key;
-                                            const isEditingThisMsg = editingKey === item.key;
-
-                                            return (
-                                                <div key={item.key} className={`mt-item ${isLocked ? 'is-locked' : ''}`}>
-                                                    <div className="mt-item-row">
-                                                        <div className="mt-item-info">
-                                                            <div className="mt-item-header">
-                                                                <span className="mt-item-label">{item.label}</span>
-                                                                {item.groupLabel && (
-                                                                    <span className={`mt-cat-pill ${item.isFromMenu ? 'menu' : 'other'}`}>
-                                                                        <i className={`fa-solid ${item.groupIcon || 'fa-folder'}`}></i>
-                                                                        <span>{item.groupLabel}</span>
-                                                                    </span>
-                                                                )}
-                                                                {isLocked && (
-                                                                    <span className="mt-locked-tag">
-                                                                        <i className="fa-solid fa-lock"></i> Maintenance Aktif
-                                                                    </span>
-                                                                )}
-                                                            </div>
-
-                                                            <div className="mt-item-meta">
-                                                                <span className="mt-key-tag">
-                                                                    <code>{item.pageId ? `ID: ${item.pageId}` : item.key}</code>
-                                                                </span>
-                                                                {item.path && item.path !== `/${item.pageId}` && (
-                                                                    <span className="mt-path-tag">{item.path}</span>
-                                                                )}
-                                                            </div>
-                                                        </div>
-
-                                                        <div className="mt-item-actions">
-                                                            <label className="mt-toggle" title={isLocked ? 'Buka kunci halaman' : 'Kunci halaman (Mode Maintenance)'}>
-                                                                <input
-                                                                    type="checkbox"
-                                                                    checked={isLocked}
-                                                                    onChange={() => handleToggle(setting)}
-                                                                    disabled={isSaving}
-                                                                />
-                                                                <span className="mt-toggle-slider"></span>
-                                                            </label>
-                                                        </div>
-                                                    </div>
-
-                                                    {/* Panel Pesan Maintenance ketika halaman terkunci */}
-                                                    {isLocked && (
-                                                        <div className="mt-item-message-box">
-                                                            {!isEditingThisMsg ? (
-                                                                <div className="mt-message-preview">
-                                                                    <div className="mt-msg-content">
-                                                                        <i className="bi bi-info-circle"></i>
-                                                                        <span><b>Pesan Pemeliharaan:</b> {setting.message || `Halaman ${item.label} sedang dalam pemeliharaan`}</span>
-                                                                    </div>
-                                                                    <button
-                                                                        type="button"
-                                                                        className="mt-btn-edit-msg"
-                                                                        onClick={() => startEditMessage(item)}
-                                                                        title="Ubah teks pesan maintenance"
-                                                                    >
-                                                                        <i className="bi bi-pencil"></i> Ubah Pesan
-                                                                    </button>
-                                                                </div>
-                                                            ) : (
-                                                                <div className="mt-edit-form">
-                                                                    <label className="mt-edit-label">Sesuaikan pesan pemeliharaan untuk pengguna:</label>
-                                                                    <textarea
-                                                                        className="mt-textarea"
-                                                                        value={editingMsg}
-                                                                        onChange={(e) => setEditingMsg(e.target.value)}
-                                                                        rows={2}
-                                                                        placeholder="Tulis pesan maintenance..."
-                                                                    />
-                                                                    <div className="mt-edit-actions">
-                                                                        <button
-                                                                            type="button"
-                                                                            className="mt-btn-save"
-                                                                            onClick={() => saveMessage(item)}
-                                                                            disabled={savingMsg}
-                                                                        >
-                                                                            {savingMsg ? 'Menyimpan...' : 'Simpan Pesan'}
-                                                                        </button>
-                                                                        <button
-                                                                            type="button"
-                                                                            className="mt-btn-cancel"
-                                                                            onClick={cancelEditMessage}
-                                                                            disabled={savingMsg}
-                                                                        >
-                                                                            Batal
-                                                                        </button>
-                                                                    </div>
-                                                                </div>
-                                                            )}
-                                                        </div>
-                                                    )}
-                                                </div>
-                                            );
-                                        })
-                                    )}
-                                </div>
-                            )}
-                        </div>
-                    );
-                })}
+                                    );
+                                })}
+                            </section>
+                        );
+                    })}
+                </div>
             </div>
 
-            {/* Snackbar Notifikasi */}
             {snackbar && (
-                <div className={`mt-snackbar ${snackbar.type}`}>
+                <div className={`mtn__snackbar ${snackbar.type}`} role="status">
                     <i className={`bi ${snackbar.type === 'success' ? 'bi-check-circle-fill' : 'bi-x-circle-fill'}`}></i>
                     {snackbar.msg}
                 </div>
             )}
 
-            <style jsx>{`
-                .mt-container {
-                    padding: 8px 0;
-                    display: flex;
-                    flex-direction: column;
-                    gap: 16px;
-                }
-
-                /* Banner Info */
-                .mt-info {
-                    display: flex;
-                    align-items: flex-start;
-                    gap: 12px;
-                    background: rgba(48, 131, 255, 0.08);
-                    border: 1px solid rgba(48, 131, 255, 0.2);
-                    border-radius: 12px;
-                    padding: 14px 18px;
-                    color: var(--n-primary, #3083ff);
-                }
-
-                .mt-info i {
-                    font-size: 1.25rem;
-                    flex-shrink: 0;
-                    margin-top: 2px;
-                }
-
-                .mt-info-text {
-                    display: flex;
-                    flex-direction: column;
-                    gap: 3px;
-                    font-size: 0.85rem;
-                    line-height: 1.45;
-                }
-
-                .mt-info-text strong {
-                    font-weight: 700;
-                    color: var(--n-ink, #0f172a);
-                }
-
-                .mt-info-text span {
-                    color: var(--n-muted, #64748b);
-                }
-
-                :global(.dark) .mt-info {
-                    background: rgba(48, 131, 255, 0.12);
-                    border-color: rgba(48, 131, 255, 0.3);
-                }
-
-                :global(.dark) .mt-info-text strong {
-                    color: #93c5fd;
-                }
-
-                :global(.dark) .mt-info-text span {
-                    color: #94a3b8;
-                }
-
-                /* Quick Stats Bar */
-                .mt-stats-bar {
-                    display: grid;
-                    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-                    gap: 12px;
-                }
-
-                .mt-stat-item {
-                    display: flex;
-                    align-items: center;
-                    gap: 12px;
-                    padding: 12px 16px;
-                    background: var(--n-card, #ffffff);
-                    border: 1px solid var(--n-border, #e2e8f0);
-                    border-radius: 12px;
-                    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
-                }
-
-                :global(.dark) .mt-stat-item {
-                    background: #0f172a;
-                    border-color: rgba(255, 255, 255, 0.08);
-                }
-
-                .mt-stat-icon {
-                    width: 38px;
-                    height: 38px;
-                    border-radius: 10px;
-                    display: flex;
-                    align-items: center;
-                    justify-content: center;
-                    font-size: 0.95rem;
-                    flex-shrink: 0;
-                }
-
-                .mt-stat-icon.blue {
-                    background: rgba(48, 131, 255, 0.1);
-                    color: #3083ff;
-                }
-
-                .mt-stat-icon.purple {
-                    background: rgba(147, 51, 234, 0.1);
-                    color: #a855f7;
-                }
-
-                .mt-stat-icon.red {
-                    background: rgba(239, 68, 68, 0.12);
-                    color: #ef4444;
-                }
-
-                .mt-stat-icon.green {
-                    background: rgba(16, 185, 129, 0.12);
-                    color: #10b981;
-                }
-
-                .mt-stat-info {
-                    display: flex;
-                    flex-direction: column;
-                    gap: 2px;
-                }
-
-                .mt-stat-label {
-                    font-size: 0.72rem;
-                    font-weight: 600;
-                    color: var(--n-muted, #64748b);
-                    text-transform: uppercase;
-                    letter-spacing: 0.02em;
-                }
-
-                .mt-stat-val {
-                    font-size: 0.95rem;
-                    font-weight: 700;
-                    color: var(--n-ink, #0f172a);
-                }
-
-                :global(.dark) .mt-stat-val {
-                    color: #f1f5f9;
-                }
-
-                /* Search Bar */
-                .mt-search {
-                    display: flex;
-                    align-items: center;
-                    gap: 10px;
-                    padding: 8px 14px;
-                    background: var(--n-card, #ffffff);
-                    border: 1px solid var(--n-border, #e2e8f0);
-                    border-radius: 12px;
-                    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.03);
-                }
-
-                :global(.dark) .mt-search {
-                    background: #0f172a;
-                    border-color: rgba(255, 255, 255, 0.08);
-                }
-
-                .mt-search i {
-                    color: var(--n-muted, #94a3b8);
-                    font-size: 0.9rem;
-                }
-
-                .mt-search input {
-                    flex: 1;
-                    border: none;
-                    background: transparent;
-                    font-size: 0.88rem;
-                    color: var(--n-ink, #1e293b);
-                    outline: none;
-                }
-
-                :global(.dark) .mt-search input {
-                    color: #e2e8f0;
-                }
-
-                .mt-search-clear {
-                    background: transparent;
-                    border: none;
-                    color: var(--n-muted, #94a3b8);
-                    cursor: pointer;
-                    padding: 4px;
-                    border-radius: 4px;
-                    transition: all 0.15s;
-                }
-
-                .mt-search-clear:hover {
-                    color: var(--n-ink, #1e293b);
-                }
-
-                .mt-search-count {
-                    font-size: 0.75rem;
-                    color: var(--n-primary, #3083ff);
-                    background: rgba(48, 131, 255, 0.1);
-                    padding: 3px 10px;
-                    border-radius: 12px;
-                    font-weight: 600;
-                    white-space: nowrap;
-                }
-
-                .mt-btn-reload {
-                    display: inline-flex;
-                    align-items: center;
-                    gap: 6px;
-                    background: transparent;
-                    border: 1px solid var(--n-border, #cbd5e1);
-                    border-radius: 8px;
-                    padding: 6px 12px;
-                    font-size: 0.8rem;
-                    font-weight: 600;
-                    color: var(--n-muted, #475569);
-                    cursor: pointer;
-                    transition: all 0.15s;
-                    white-space: nowrap;
-                }
-
-                .mt-btn-reload:hover {
-                    background: rgba(48, 131, 255, 0.08);
-                    border-color: var(--n-primary, #3083ff);
-                    color: var(--n-primary, #3083ff);
-                }
-
-                :global(.dark) .mt-btn-reload {
-                    border-color: rgba(255, 255, 255, 0.12);
-                    color: #94a3b8;
-                }
-
-                /* Group Cards (2 Kelompok) */
-                .mt-list {
-                    display: flex;
-                    flex-direction: column;
-                    gap: 16px;
-                }
-
-                .mt-group {
-                    background: var(--n-card, #ffffff);
+            <style jsx global>{`
+                .mtn { padding: 4px 0; }
+                .mtn__card {
+                    background: var(--n-card, #fff);
                     border: 1px solid var(--n-border, #e2e8f0);
                     border-radius: 14px;
                     overflow: hidden;
-                    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.03);
-                    transition: border-color 0.2s;
                 }
-
-                :global(.dark) .mt-group {
-                    background: #0f172a;
-                    border-color: rgba(255, 255, 255, 0.08);
-                }
-
-                .mt-group.group-menu {
-                    border-top: 3px solid #3083ff;
-                }
-
-                .mt-group.group-other {
-                    border-top: 3px solid #a855f7;
-                }
-
-                .mt-group-header {
-                    width: 100%;
-                    display: flex;
-                    align-items: center;
-                    justify-content: space-between;
-                    padding: 16px 20px;
-                    background: transparent;
-                    border: none;
-                    cursor: pointer;
-                    transition: background 0.15s;
-                    text-align: left;
-                }
-
-                .mt-group-header:hover {
-                    background: rgba(0, 0, 0, 0.015);
-                }
-
-                :global(.dark) .mt-group-header:hover {
-                    background: rgba(255, 255, 255, 0.02);
-                }
-
-                .mt-group-left {
-                    display: flex;
-                    align-items: center;
-                    gap: 12px;
-                    flex: 1;
-                }
-
-                .mt-group-chevron {
-                    font-size: 0.85rem;
-                    color: var(--n-muted, #64748b);
-                    transition: transform 0.2s;
-                }
-
-                .mt-group-iconWrap {
-                    width: 36px;
-                    height: 36px;
-                    border-radius: 10px;
-                    display: inline-flex;
-                    align-items: center;
-                    justify-content: center;
-                    font-size: 1rem;
-                    flex-shrink: 0;
-                }
-
-                .mt-group-iconWrap.icon-menu {
-                    background: rgba(48, 131, 255, 0.12);
-                    color: #3083ff;
-                }
-
-                .mt-group-iconWrap.icon-other {
-                    background: rgba(168, 85, 247, 0.12);
-                    color: #a855f7;
-                }
-
-                .mt-group-titleWrap {
-                    display: flex;
-                    flex-direction: column;
-                    gap: 2px;
-                }
-
-                .mt-group-titleRow {
-                    display: flex;
-                    align-items: center;
-                    gap: 10px;
-                    flex-wrap: wrap;
-                }
-
-                .mt-group-title {
-                    font-size: 1rem;
-                    font-weight: 700;
-                    color: var(--n-ink, #0f172a);
-                    letter-spacing: -0.01em;
-                }
-
-                :global(.dark) .mt-group-title {
-                    color: #f1f5f9;
-                }
-
-                .mt-group-subtitle {
-                    font-size: 0.76rem;
-                    color: var(--n-muted, #64748b);
-                }
-
-                .mt-group-badge {
-                    background: linear-gradient(135deg, #ef4444, #dc2626);
-                    color: white;
-                    font-size: 0.68rem;
-                    font-weight: 700;
-                    padding: 2px 8px;
-                    border-radius: 20px;
-                    box-shadow: 0 1px 3px rgba(239, 68, 68, 0.3);
-                }
-
-                .mt-group-right {
-                    display: flex;
-                    align-items: center;
-                    gap: 8px;
-                }
-
-                .mt-group-count {
-                    font-size: 0.78rem;
-                    font-weight: 600;
-                    color: var(--n-muted, #64748b);
-                    background: var(--n-surface, #f1f5f9);
-                    padding: 4px 10px;
-                    border-radius: 20px;
-                }
-
-                :global(.dark) .mt-group-count {
-                    background: rgba(255, 255, 255, 0.06);
-                    color: #94a3b8;
-                }
-
-                .mt-group-items {
-                    border-top: 1px solid var(--n-border, #e2e8f0);
-                }
-
-                :global(.dark) .mt-group-items {
-                    border-color: rgba(255, 255, 255, 0.06);
-                }
-
-                .mt-empty-group {
-                    padding: 32px 20px;
-                    text-align: center;
-                    color: var(--n-muted, #94a3b8);
-                    font-size: 0.85rem;
-                    display: flex;
-                    flex-direction: column;
-                    align-items: center;
-                    gap: 8px;
-                }
-
-                .mt-empty-group i {
-                    font-size: 1.5rem;
-                }
-
-                /* Items */
-                .mt-item {
-                    padding: 12px 20px;
-                    border-bottom: 1px solid var(--n-border, #f1f5f9);
-                    transition: background 0.15s;
-                }
-
-                .mt-item:last-child {
-                    border-bottom: none;
-                }
-
-                :global(.dark) .mt-item {
-                    border-color: rgba(255, 255, 255, 0.04);
-                }
-
-                .mt-item.is-locked {
-                    background: rgba(239, 68, 68, 0.03);
-                }
-
-                :global(.dark) .mt-item.is-locked {
-                    background: rgba(239, 68, 68, 0.05);
-                }
-
-                .mt-item-row {
-                    display: flex;
-                    align-items: center;
-                    justify-content: space-between;
-                    gap: 16px;
-                }
-
-                .mt-item-info {
-                    display: flex;
-                    flex-direction: column;
-                    gap: 4px;
-                    flex: 1;
-                }
-
-                .mt-item-header {
-                    display: flex;
-                    align-items: center;
-                    gap: 8px;
-                    flex-wrap: wrap;
-                }
-
-                .mt-item-label {
-                    font-size: 0.88rem;
-                    font-weight: 700;
-                    color: var(--n-ink, #0f172a);
-                }
-
-                :global(.dark) .mt-item-label {
-                    color: #f1f5f9;
-                }
-
-                .mt-cat-pill {
-                    display: inline-flex;
-                    align-items: center;
-                    gap: 5px;
-                    font-size: 0.7rem;
-                    font-weight: 600;
-                    padding: 2px 8px;
-                    border-radius: 6px;
-                }
-
-                .mt-cat-pill.menu {
-                    background: rgba(48, 131, 255, 0.08);
-                    color: #2563eb;
-                    border: 1px solid rgba(48, 131, 255, 0.2);
-                }
-
-                :global(.dark) .mt-cat-pill.menu {
-                    background: rgba(48, 131, 255, 0.15);
-                    color: #93c5fd;
-                    border-color: rgba(48, 131, 255, 0.3);
-                }
-
-                .mt-cat-pill.other {
-                    background: rgba(168, 85, 247, 0.08);
-                    color: #7c3aed;
-                    border: 1px solid rgba(168, 85, 247, 0.2);
-                }
-
-                :global(.dark) .mt-cat-pill.other {
-                    background: rgba(168, 85, 247, 0.15);
-                    color: #c084fc;
-                    border-color: rgba(168, 85, 247, 0.3);
-                }
-
-                .mt-locked-tag {
-                    display: inline-flex;
-                    align-items: center;
-                    gap: 4px;
-                    font-size: 0.68rem;
-                    font-weight: 700;
-                    padding: 2px 7px;
-                    border-radius: 4px;
-                    background: rgba(239, 68, 68, 0.1);
-                    color: #ef4444;
-                    border: 1px solid rgba(239, 68, 68, 0.25);
-                }
-
-                .mt-item-meta {
-                    display: flex;
-                    align-items: center;
-                    gap: 8px;
-                    flex-wrap: wrap;
-                }
-
-                .mt-key-tag code {
-                    font-size: 0.72rem;
-                    font-family: ui-monospace, monospace;
-                    color: var(--n-muted, #64748b);
-                    background: var(--n-surface, #f8fafc);
-                    padding: 1px 6px;
-                    border-radius: 4px;
-                    border: 1px solid var(--n-border, #e2e8f0);
-                }
-
-                :global(.dark) .mt-key-tag code {
-                    background: rgba(255, 255, 255, 0.04);
-                    border-color: rgba(255, 255, 255, 0.08);
-                    color: #94a3b8;
-                }
-
-                .mt-path-tag {
-                    font-size: 0.72rem;
-                    color: var(--n-muted, #94a3b8);
-                }
-
-                .mt-item-actions {
-                    display: flex;
-                    align-items: center;
-                    gap: 10px;
-                    flex-shrink: 0;
-                }
-
-                /* Toggle Switch */
-                .mt-toggle {
-                    position: relative;
-                    display: inline-block;
-                    width: 46px;
-                    height: 26px;
-                }
-
-                .mt-toggle input {
-                    opacity: 0;
-                    width: 0;
-                    height: 0;
-                }
-
-                .mt-toggle-slider {
-                    position: absolute;
-                    cursor: pointer;
-                    inset: 0;
-                    background: #cbd5e1;
-                    border-radius: 26px;
-                    transition: 0.25s ease;
-                }
-
-                :global(.dark) .mt-toggle-slider {
-                    background: #334155;
-                }
-
-                .mt-toggle-slider::before {
-                    content: '';
-                    position: absolute;
-                    height: 20px;
-                    width: 20px;
-                    left: 3px;
-                    bottom: 3px;
-                    background: white;
-                    border-radius: 50%;
-                    transition: 0.25s ease;
-                    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
-                }
-
-                .mt-toggle input:checked + .mt-toggle-slider {
-                    background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%);
-                }
-
-                .mt-toggle input:checked + .mt-toggle-slider::before {
-                    transform: translateX(20px);
-                }
-
-                .mt-toggle input:disabled + .mt-toggle-slider {
-                    opacity: 0.5;
-                    cursor: not-allowed;
-                }
-
-                /* Locked Message Box */
-                .mt-item-message-box {
-                    margin-top: 10px;
-                    padding: 8px 12px;
-                    background: rgba(239, 68, 68, 0.05);
-                    border: 1px dashed rgba(239, 68, 68, 0.3);
-                    border-radius: 8px;
-                }
-
-                :global(.dark) .mt-item-message-box {
-                    background: rgba(239, 68, 68, 0.08);
-                    border-color: rgba(239, 68, 68, 0.35);
-                }
-
-                .mt-message-preview {
-                    display: flex;
-                    align-items: center;
-                    justify-content: space-between;
-                    gap: 12px;
-                    font-size: 0.78rem;
-                }
-
-                .mt-msg-content {
-                    display: flex;
-                    align-items: center;
-                    gap: 6px;
-                    color: var(--n-ink, #1e293b);
-                    flex: 1;
-                }
-
-                :global(.dark) .mt-msg-content {
-                    color: #f1f5f9;
-                }
-
-                .mt-msg-content i {
-                    color: #ef4444;
-                    font-size: 0.9rem;
-                    flex-shrink: 0;
-                }
-
-                .mt-btn-edit-msg {
-                    display: inline-flex;
-                    align-items: center;
-                    gap: 4px;
-                    background: transparent;
-                    border: 1px solid rgba(48, 131, 255, 0.3);
-                    border-radius: 6px;
-                    padding: 3px 8px;
-                    font-size: 0.72rem;
-                    font-weight: 600;
-                    color: var(--n-primary, #3083ff);
-                    cursor: pointer;
-                    transition: all 0.15s;
-                    flex-shrink: 0;
-                }
-
-                .mt-btn-edit-msg:hover {
-                    background: rgba(48, 131, 255, 0.08);
-                    border-color: var(--n-primary, #3083ff);
-                }
-
-                .mt-edit-form {
-                    display: flex;
-                    flex-direction: column;
-                    gap: 6px;
-                }
-
-                .mt-edit-label {
-                    font-size: 0.72rem;
-                    font-weight: 600;
-                    color: var(--n-muted, #64748b);
-                }
-
-                .mt-textarea {
-                    width: 100%;
-                    padding: 6px 10px;
-                    border: 1px solid var(--n-border, #cbd5e1);
-                    border-radius: 6px;
-                    font-size: 0.8rem;
-                    color: var(--n-ink, #0f172a);
-                    background: var(--n-card, #ffffff);
-                    font-family: inherit;
-                    resize: vertical;
-                    outline: none;
-                    box-sizing: border-box;
-                }
-
-                .mt-textarea:focus {
-                    border-color: var(--n-primary, #3083ff);
-                }
-
-                :global(.dark) .mt-textarea {
-                    background: #1e293b;
-                    border-color: rgba(255, 255, 255, 0.1);
-                    color: #f1f5f9;
-                }
-
-                .mt-edit-actions {
-                    display: flex;
-                    align-items: center;
-                    gap: 6px;
-                }
-
-                .mt-btn-save {
-                    background: #3083ff;
-                    color: white;
-                    border: none;
-                    border-radius: 6px;
-                    padding: 4px 10px;
-                    font-size: 0.74rem;
-                    font-weight: 600;
-                    cursor: pointer;
-                    transition: background 0.15s;
-                }
-
-                .mt-btn-save:hover {
-                    background: #2563eb;
-                }
-
-                .mt-btn-cancel {
-                    background: transparent;
-                    border: 1px solid var(--n-border, #cbd5e1);
-                    border-radius: 6px;
-                    padding: 4px 10px;
-                    font-size: 0.74rem;
-                    color: var(--n-muted, #64748b);
-                    cursor: pointer;
-                }
-
-                /* Snackbar */
-                .mt-snackbar {
-                    position: fixed;
-                    bottom: 24px;
-                    right: 24px;
-                    padding: 12px 20px;
-                    border-radius: 12px;
-                    font-size: 0.85rem;
-                    font-weight: 600;
-                    display: flex;
-                    align-items: center;
-                    gap: 8px;
-                    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.15);
-                    z-index: 1000;
-                    animation: slideUp 0.3s ease;
-                }
-
-                .mt-snackbar.success {
-                    background: linear-gradient(135deg, #16a34a, #15803d);
-                    color: white;
-                }
-
-                .mt-snackbar.error {
-                    background: linear-gradient(135deg, #dc2626, #b91c1c);
-                    color: white;
-                }
-
-                @keyframes slideUp {
-                    from { transform: translateY(20px); opacity: 0; }
-                    to { transform: translateY(0); opacity: 1; }
-                }
-
-                @media (max-width: 600px) {
-                    .mt-item-row { flex-wrap: wrap; }
-                    .mt-stats-bar { grid-template-columns: 1fr; }
-                    .mt-search { flex-wrap: wrap; }
-                    .mt-btn-reload { width: 100%; justify-content: center; }
+                .mtn__muted { color: var(--n-muted, #64748b); font-size: 0.78rem; }
+
+                .mtn__head { display: flex; align-items: center; gap: 12px; padding: 14px 16px 10px; flex-wrap: wrap; }
+                .mtn__titleBlock { flex: 1; min-width: 220px; }
+                .mtn__title { font-size: 1rem; font-weight: 700; color: var(--n-ink, #0f172a); }
+                .mtn__status {
+                    display: inline-flex; align-items: center; gap: 7px; font-size: 0.78rem; font-weight: 600;
+                    padding: 5px 11px; border-radius: 999px;
+                    background: rgba(16, 185, 129, .1); color: #047857;
+                }
+                .mtn__status.isLocked { background: rgba(245, 158, 11, .14); color: #b45309; }
+                .dark .mtn__status { color: #34d399; }
+                .dark .mtn__status.isLocked { color: #fbbf24; }
+
+                .mtn__tools { display: flex; align-items: center; gap: 8px; padding: 0 16px 12px; flex-wrap: wrap; }
+                .mtn__search {
+                    display: flex; align-items: center; gap: 8px; flex: 1; min-width: 180px;
+                    border: 1px solid var(--n-border, #e2e8f0); border-radius: 9px; padding: 0 10px; height: 34px;
+                    background: var(--n-card, #fff); color: var(--n-muted, #64748b); margin: 0;
+                }
+                .mtn__search:focus-within { border-color: var(--n-primary, #1d6bf3); box-shadow: 0 0 0 3px rgba(48,131,255,.12); }
+                .mtn__search input { border: 0; outline: 0; background: transparent; flex: 1; min-width: 0; font: inherit; font-size: 0.82rem; color: var(--n-ink, #0f172a); }
+                .mtn__clear { border: 0; background: transparent; color: var(--n-muted, #94a3b8); cursor: pointer; padding: 0; }
+
+                .mtn__seg {
+                    display: inline-flex; border: 1px solid var(--n-border, #e2e8f0); border-radius: 10px;
+                    background: var(--n-card, #fff); padding: 2px; gap: 2px;
+                }
+                .mtn__seg button {
+                    border: 0; background: transparent; color: var(--n-muted, #64748b);
+                    font: inherit; font-size: 0.8rem; padding: 5px 12px; border-radius: 8px;
+                    cursor: pointer; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+                }
+                .mtn__seg button.isOn { background: var(--n-soft, #e8f1ff); color: var(--n-primary, #1d6bf3); font-weight: 600; }
+                .mtn__pill {
+                    font-size: 0.68rem; font-weight: 700; min-width: 18px; padding: 0 5px; border-radius: 999px;
+                    background: #f59e0b; color: #fff; line-height: 16px; text-align: center;
+                }
+
+                .mtn__ghostBtn, .mtn__iconBtn {
+                    display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: 0.78rem; height: 34px;
+                    border: 1px solid var(--n-border, #e2e8f0); border-radius: 9px; background: var(--n-card, #fff);
+                    color: var(--n-ink, #334155); padding: 0 11px; cursor: pointer;
+                }
+                .mtn__ghostBtn:hover:not(:disabled), .mtn__iconBtn:hover { border-color: var(--n-primary, #1d6bf3); color: var(--n-primary, #1d6bf3); }
+                .mtn__ghostBtn:disabled { opacity: .5; cursor: not-allowed; }
+                .mtn__iconBtn { padding: 0 10px; }
+
+                .mtn__list { border-top: 1px solid var(--n-border, #e2e8f0); }
+                .mtn__group + .mtn__group { border-top: 1px solid var(--n-border, #e2e8f0); }
+                .mtn__groupHead {
+                    width: 100%; display: flex; align-items: center; gap: 8px; border: 0; text-align: left; font: inherit;
+                    padding: 9px 16px 9px 8px; cursor: pointer; color: var(--n-ink, #0f172a);
+                    background: var(--n-bg, #f8fafc); position: sticky; top: 0; z-index: 1;
+                }
+                .mtn__caret { color: var(--n-muted, #64748b); flex-shrink: 0; margin: -2px -4px; transition: transform .15s; }
+                .mtn__caret.isCollapsed { transform: rotate(-90deg); }
+                .mtn__groupIcon { color: var(--n-primary, #1d6bf3); font-size: 0.8rem; width: 16px; text-align: center; }
+                .mtn__groupName { font-size: 0.82rem; font-weight: 700; }
+                .mtn__count { font-size: 0.72rem; color: var(--n-muted, #64748b); margin-left: auto; }
+                .mtn__tag { font-size: 0.68rem; border-radius: 999px; padding: 1px 8px; white-space: nowrap; }
+                .mtn__tag--lock { background: rgba(245, 158, 11, .14); color: #b45309; font-weight: 600; }
+                .dark .mtn__tag--lock { color: #fbbf24; }
+
+                .mtn__row { padding: 9px 16px 9px 46px; border-top: 1px solid var(--n-border, #f1f5f9); position: relative; }
+                .mtn__row:hover { background: var(--n-soft, #f6f9ff); }
+                .mtn__row.isLocked { background: rgba(245, 158, 11, .05); }
+                .mtn__row.isLocked::before {
+                    content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: #f59e0b;
+                }
+                .mtn__rowMain { display: flex; align-items: center; gap: 12px; }
+                .mtn__rowText { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+                .mtn__rowLabel { font-size: 0.84rem; font-weight: 500; color: var(--n-ink, #0f172a); display: inline-flex; align-items: center; gap: 6px; }
+                .mtn__lockIcon { color: #f59e0b; font-size: 0.72rem; }
+                .mtn__path {
+                    font-size: 0.72rem; color: var(--n-muted, #94a3b8);
+                    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+                    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%;
+                }
+
+                .mtn__switch {
+                    width: 34px; height: 19px; border-radius: 999px; background: var(--n-border, #cbd5e1);
+                    position: relative; flex-shrink: 0; border: 0; padding: 0; cursor: pointer; transition: background .15s;
+                }
+                .mtn__switch::after {
+                    content: ''; position: absolute; top: 2px; left: 2px; width: 15px; height: 15px; border-radius: 50%;
+                    background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.2); transition: left .15s;
+                }
+                .mtn__switch.isOn { background: #f59e0b; }
+                .mtn__switch.isOn::after { left: 17px; }
+                .mtn__switch:disabled { opacity: .5; cursor: wait; }
+                .mtn__switch:focus-visible { outline: none; box-shadow: 0 0 0 3px rgba(48,131,255,.3); }
+
+                .mtn__msg {
+                    display: flex; align-items: center; gap: 8px; width: 100%; margin-top: 4px; padding: 0;
+                    border: 0; background: transparent; font: inherit; text-align: left; cursor: pointer;
+                    color: var(--n-muted, #64748b); font-size: 0.76rem;
+                }
+                .mtn__msgText { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-style: italic; }
+                .mtn__msg i { opacity: 0; transition: opacity .15s; color: var(--n-primary, #1d6bf3); }
+                .mtn__msg:hover .mtn__msgText { color: var(--n-ink, #334155); }
+                .mtn__msg:hover i, .mtn__msg:focus-visible i { opacity: 1; }
+
+                .mtn__edit { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+                .mtn__textarea {
+                    width: 100%; resize: vertical; font: inherit; font-size: 0.8rem; line-height: 1.45;
+                    border: 1px solid var(--n-border, #cbd5e1); border-radius: 9px; padding: 8px 10px;
+                    background: var(--n-card, #fff); color: var(--n-ink, #0f172a); outline: 0;
+                }
+                .mtn__textarea:focus { border-color: var(--n-primary, #1d6bf3); box-shadow: 0 0 0 3px rgba(48,131,255,.12); }
+                .mtn__editActions { display: flex; align-items: center; gap: 12px; justify-content: flex-end; }
+                .mtn__editActions .mtn__muted { margin-right: auto; font-size: 0.72rem; }
+                .mtn__linkBtn { border: 0; background: transparent; color: var(--n-muted, #64748b); font: inherit; font-size: 0.8rem; cursor: pointer; padding: 0; }
+                .mtn__linkBtn:hover { color: var(--n-ink, #0f172a); }
+                .mtn__primaryBtn {
+                    border: 0; border-radius: 8px; background: var(--n-primary, #1d6bf3); color: #fff;
+                    font: inherit; font-size: 0.78rem; font-weight: 600; padding: 6px 14px; cursor: pointer;
+                }
+                .mtn__primaryBtn:disabled { opacity: .55; cursor: not-allowed; }
+
+                .mtn__empty {
+                    display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 40px 16px;
+                    color: var(--n-muted, #64748b); font-size: 0.82rem;
+                }
+                .mtn__empty i { font-size: 1.4rem; opacity: .6; }
+
+                .mtn__snackbar {
+                    position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); z-index: 9999;
+                    display: inline-flex; align-items: center; gap: 8px; padding: 10px 16px; border-radius: 10px;
+                    font-size: 0.82rem; font-weight: 500; color: #fff; box-shadow: 0 8px 24px rgba(0,0,0,.18);
+                    animation: mtnIn .2s ease-out;
+                }
+                .mtn__snackbar.success { background: #0f172a; }
+                .mtn__snackbar.success i { color: #34d399; }
+                .mtn__snackbar.error { background: #b91c1c; }
+                @keyframes mtnIn { from { opacity: 0; transform: translate(-50%, 8px); } to { opacity: 1; transform: translate(-50%, 0); } }
+
+                @media (max-width: 640px) {
+                    .mtn__head { padding: 12px 12px 8px; }
+                    .mtn__tools { padding: 0 12px 10px; }
+                    .mtn__search { flex-basis: 100%; }
+                    .mtn__groupHead { padding-right: 12px; }
+                    .mtn__row { padding: 10px 12px 10px 20px; }
+                    .mtn__rowText { flex-direction: column; gap: 1px; }
+                    .mtn__msg i { opacity: 1; }
+                    .mtn__ghostBtn span { display: none; }
                 }
             `}</style>
         </div>
