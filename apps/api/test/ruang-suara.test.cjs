@@ -11,6 +11,7 @@ const MIGRASI_SAYA = 'apps/api/prisma/sql/20261206_ruang_suara_topik_saya.sql';
 const MIGRASI_SEMAT = 'apps/api/prisma/sql/20261207_ruang_suara_semat.sql';
 const MIGRASI_JUMLAH_SEMAT = 'apps/api/prisma/sql/20261208_ruang_suara_jumlah_semat.sql';
 const MIGRASI_TERSEMBUNYI = 'apps/api/prisma/sql/20261209_ruang_suara_indeks_tersembunyi.sql';
+const MIGRASI_NOTIF = 'apps/api/prisma/sql/20261210_ruang_suara_notifikasi.sql';
 
 function muat(file, requireFn) {
   const box = { exports: {} };
@@ -53,6 +54,7 @@ async function siapkan({ halaman = ['ruang-suara'] } = {}) {
   await db.exec(fs.readFileSync(MIGRASI_SEMAT, 'utf8'));
   await db.exec(fs.readFileSync(MIGRASI_JUMLAH_SEMAT, 'utf8'));
   await db.exec(fs.readFileSync(MIGRASI_TERSEMBUNYI, 'utf8'));
+  await db.exec(fs.readFileSync(MIGRASI_NOTIF, 'utf8'));
   const access = { resolveUserAccess: async () => ({ pageIds: halaman }) };
   const service = new mod.RuangSuaraService(prismaDari(db), access);
   return { db, service };
@@ -403,5 +405,66 @@ test('tab Laporan: konten tersembunyi tetap ada & bisa ditampilkan; moderator bi
 
     const deploy = fs.readFileSync('.github/workflows/deploy.yml', 'utf8');
     assert.ok(deploy.indexOf('20261208_ruang_suara_jumlah_semat.sql') < deploy.indexOf('20261209_ruang_suara_indeks_tersembunyi.sql'));
+  } finally { await db.close(); }
+});
+
+test('notifikasi anonim: komentar, balasan, suka; bukan untuk aksi sendiri; tanpa user_id', async () => {
+  const { db, service } = await siapkan();
+  try {
+    const a = U(1), b = U(2), c = U(3);
+    const t = await service.buatTopik(a, { isi: 'Topik milik A tentang jadwal piket kelas' });
+    service.jejakLaju.clear();
+
+    // A berkomentar & menyukai topiknya sendiri: tidak ada notifikasi
+    const kA = await service.buatKomentar(a, t.id, { isi: 'pembuka dari A' });
+    await service.setSukaTopik(a, t.id, true);
+    assert.equal((await service.jumlahNotifikasi(a)).belum_dibaca, 0);
+
+    // B & C berkomentar → satu kelompok "komentar" untuk A
+    const kB = await service.buatKomentar(b, t.id, { isi: 'komentar B' });
+    await service.buatKomentar(c, t.id, { isi: 'komentar C' });
+    // B membalas komentar A → kelompok "balasan" (bukan "komentar" ganda)
+    await service.buatKomentar(b, t.id, { isi: 'balas A', induk_id: kA.id });
+    // C membalas komentar B → B dapat "balasan", A dapat "komentar"
+    await service.buatKomentar(c, t.id, { isi: 'balas B', induk_id: kB.id });
+    // Suka berulang dari orang yang sama tidak menumpuk
+    await service.setSukaTopik(b, t.id, true);
+    await service.setSukaTopik(b, t.id, false);
+    await service.setSukaTopik(b, t.id, true);
+    await service.setSukaTopik(c, t.id, true);
+    await service.setSukaKomentar(c, kB.id, true);
+
+    const notifA = await service.daftarNotifikasi(a);
+    const per = Object.fromEntries(notifA.map((n) => [n.jenis, n]));
+    assert.deepEqual(Object.keys(per).sort(), ['balasan', 'komentar', 'suka_topik']);
+    assert.equal(per.komentar.jumlah, 2, 'dua orang (B, C) mengomentari topik A');
+    assert.equal(per.balasan.jumlah, 1);
+    assert.equal(per.balasan.komentar_id, kA.id);
+    assert.equal(per.suka_topik.jumlah, 2, 'B & C menyukai, suka berulang B dihitung sekali');
+    assert.ok(per.komentar.cuplikan_topik.startsWith('Topik milik A'));
+    assert.equal((await service.jumlahNotifikasi(a)).belum_dibaca, 3);
+
+    const notifB = await service.daftarNotifikasi(b);
+    assert.equal(notifB.map((n) => n.jenis).sort().join(','), 'balasan,suka_komentar');
+    assert.equal(notifB.find((n) => n.jenis === 'suka_komentar').cuplikan_komentar, 'komentar B');
+    assert.equal((await service.daftarNotifikasi(U(7))).length, 0);
+
+    // Tandai satu kelompok, lalu semua
+    await service.tandaiNotifikasi(a, { kunci: per.komentar.kunci });
+    assert.equal((await service.jumlahNotifikasi(a)).belum_dibaca, 2);
+    await service.tandaiNotifikasi(a, { semua: true });
+    assert.equal((await service.jumlahNotifikasi(a)).belum_dibaca, 0);
+    assert.equal((await service.daftarNotifikasi(a)).length, 3, 'yang sudah dibaca tetap ada di daftar');
+
+    // Komentar baru dari orang yang sama membangunkan lagi notifikasinya
+    await service.buatKomentar(b, t.id, { isi: 'komentar B lagi' });
+    assert.equal((await service.jumlahNotifikasi(a)).belum_dibaca, 1);
+
+    const kolom = (await db.query(`SELECT column_name FROM information_schema.columns WHERE table_name = 'ruang_suara_notif'`)).rows;
+    assert.ok(!kolom.some((r) => /user/i.test(r.column_name)));
+    await service.hapusTopik(a, t.id);
+    assert.equal((await db.query(`SELECT COUNT(*)::int n FROM ruang_suara_notif`)).rows[0].n, 0, 'ikut terhapus bersama topik');
+    const deploy = fs.readFileSync('.github/workflows/deploy.yml', 'utf8');
+    assert.ok(deploy.indexOf('20261209_ruang_suara_indeks_tersembunyi.sql') < deploy.indexOf('20261210_ruang_suara_notifikasi.sql'));
   } finally { await db.close(); }
 });

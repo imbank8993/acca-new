@@ -183,6 +183,7 @@ jobs:
             docker compose run --rm --no-deps acca-api node node_modules/prisma/build/index.js db execute --schema apps/api/prisma/schema.prisma --file apps/api/prisma/sql/20261207_ruang_suara_semat.sql
             docker compose run --rm --no-deps acca-api node node_modules/prisma/build/index.js db execute --schema apps/api/prisma/schema.prisma --file apps/api/prisma/sql/20261208_ruang_suara_jumlah_semat.sql
             docker compose run --rm --no-deps acca-api node node_modules/prisma/build/index.js db execute --schema apps/api/prisma/schema.prisma --file apps/api/prisma/sql/20261209_ruang_suara_indeks_tersembunyi.sql
+            docker compose run --rm --no-deps acca-api node node_modules/prisma/build/index.js db execute --schema apps/api/prisma/schema.prisma --file apps/api/prisma/sql/20261210_ruang_suara_notifikasi.sql
             docker compose run --rm --no-deps acca-api node apps/api/prisma/verify-ptsp-db.cjs --letters
 
             echo "🔄 Restart aplikasi..."

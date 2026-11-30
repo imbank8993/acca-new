@@ -1202,10 +1202,12 @@ export class UsersService {
       this.presence.update(String(user.id), connection.session, connection.tabId, connection.sequence, connection.online);
       if (!connection.online) return { success: true };
     }
-    let locName = (location || '').trim().substring(0, 255) || null;
+    const locName = (location || '').trim().substring(0, 255) || null;
     // Ruang Suara bersifat anonim: "sedang di Ruang Suara" pada halaman Monitoring,
     // dicocokkan dengan waktu sebuah topik muncul, bisa membuka identitas penulis.
-    if (locName && /ruang[\s_-]*suara/i.test(locName)) locName = null;
+    // Lokasi TIDAK diubah sama sekali (bukan dikosongkan — tanda "—" pun jadi
+    // petunjuk), sehingga Monitoring tetap menampilkan halaman sebelumnya.
+    const rahasia = !!locName && /ruang[\s_-]*suara/i.test(locName);
     // Primary key langsung bila ada: kondisi OR auth_id/id pada getUserWhereClause
     // tidak bisa memakai index PK saja dan memindai tabel bila auth_id tak ber-index.
     let where: any = null;
@@ -1217,22 +1219,23 @@ export class UsersService {
       const key = String(user?.id ?? user?.auth_id ?? user?.sub ?? '');
       const now = Date.now();
       const previous = key ? this.lastSeenWrites.get(key) : undefined;
-      if (previous && previous.location === locName && now - previous.at < LAST_SEEN_WRITE_INTERVAL_MS) {
+      // Untuk halaman rahasia, lokasi yang "dianggap" tetap lokasi sebelumnya.
+      const lokasiEfektif = rahasia ? (previous ? previous.location : undefined) : locName;
+      if (previous && previous.location === lokasiEfektif && now - previous.at < LAST_SEEN_WRITE_INTERVAL_MS) {
         return { success: true };
       }
       await this.prisma.public_users.updateMany({
         where,
-        data: {
-          last_seen: new Date(now),
-          last_location: locName,
-        },
+        data: rahasia
+          ? { last_seen: new Date(now) }
+          : { last_seen: new Date(now), last_location: locName },
       });
-      if (key) {
+      if (key && lokasiEfektif !== undefined) {
         if (this.lastSeenWrites.size >= MAX_LAST_SEEN_ENTRIES) {
           for (const [k, v] of this.lastSeenWrites) if (now - v.at >= LAST_SEEN_WRITE_INTERVAL_MS) this.lastSeenWrites.delete(k);
           if (this.lastSeenWrites.size >= MAX_LAST_SEEN_ENTRIES) this.lastSeenWrites.clear();
         }
-        this.lastSeenWrites.set(key, { at: now, location: locName });
+        this.lastSeenWrites.set(key, { at: now, location: lokasiEfektif });
       }
     }
     return { success: true };

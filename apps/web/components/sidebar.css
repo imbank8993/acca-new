@@ -1422,3 +1422,7 @@
 @media (max-width: 1023.98px) {
   .menu-skeleton-row { height: 36px; }
 }
+
+/* Ikon Lucide di menu (mis. Ruang Suara, Catatan Saya): ditengahkan seperti ikon FontAwesome */
+.menu-ico-lucide { display: inline-flex; align-items: center; justify-content: center; }
+.menu-ico-lucide > svg { display: block; }

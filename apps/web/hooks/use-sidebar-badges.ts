@@ -74,12 +74,16 @@ export function useSidebarBadges(enabled: boolean): SidebarBadgeState {
         const onFocus = () => { if (document.visibilityState === 'visible') refresh() }
         document.addEventListener('visibilitychange', onFocus)
         window.addEventListener('focus', onFocus)
+        // Halaman bisa meminta hitung ulang (mis. Ruang Suara setelah notifikasi dibaca).
+        const onRequest = () => scheduleRefresh()
+        window.addEventListener('sidebar-badges:refresh', onRequest)
         return () => {
             clearInterval(timer)
             document.removeEventListener('visibilitychange', onFocus)
             window.removeEventListener('focus', onFocus)
+            window.removeEventListener('sidebar-badges:refresh', onRequest)
         }
-    }, [enabled, refresh])
+    }, [enabled, refresh, scheduleRefresh])
 
     return { counts, refresh }
 }

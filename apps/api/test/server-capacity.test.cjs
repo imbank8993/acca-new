@@ -128,6 +128,27 @@ test('heartbeat writes last_seen at most once a minute per user, by primary key'
   assert.equal(updates.length, 2, 'perpindahan halaman tetap langsung dicatat');
 });
 
+test('heartbeat di Ruang Suara tidak mengubah last_location (Monitoring tetap halaman sebelumnya)', async () => {
+  const { UsersService } = load('apps/api/src/users/users.service.ts', { bcryptjs: {}, '@prisma/client': { Prisma: {} } });
+  const updates = [];
+  const prisma = { public_users: { async updateMany(args) { updates.push(args); return { count: 1 }; } } };
+  const service = new UsersService(prisma, {}, { update() {}, logout() {} });
+  const user = { id: 8n };
+  await service.heartbeat(user, '/informasi', { session: 's', tabId: 't', sequence: 1, online: true });
+  await service.heartbeat(user, '/ruang-suara', { session: 's', tabId: 't', sequence: 2, online: true });
+  await service.heartbeat(user, '/ruang-suara?tab=saya', { session: 's', tabId: 't', sequence: 3, online: true });
+  assert.equal(updates.length, 1, 'masuk Ruang Suara tidak memicu penulisan lokasi baru');
+  assert.equal(updates[0].data.last_location, '/informasi');
+
+  // User yang langsung membuka Ruang Suara: hanya last_seen, tanpa kolom lokasi sama sekali
+  const user2 = { id: 9n };
+  await service.heartbeat(user2, '/ruang-suara', { session: 's', tabId: 't', sequence: 1, online: true });
+  assert.ok(!('last_location' in updates[1].data));
+  assert.ok(updates[1].data.last_seen instanceof Date);
+  await service.heartbeat(user2, '/dashboard', { session: 's', tabId: 't', sequence: 2, online: true });
+  assert.equal(updates[2].data.last_location, '/dashboard');
+});
+
 // ─── Pool DB ──────────────────────────────────────────────────────────────────
 test('Prisma pool size is explicit for api and web, without overriding the URL', () => {
   for (const file of ['apps/api/src/prisma/database-url.ts', 'apps/web/lib/database-url.ts']) {

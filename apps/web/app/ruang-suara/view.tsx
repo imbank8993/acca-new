@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import Swal from 'sweetalert2'
 import {
-  Heart, MessageCircle, MoreHorizontal, Send, ShieldCheck, Flag, Pencil, Trash2, Pin, PinOff, Flame, Search, X,
+  Heart, MessageCircle, MoreHorizontal, Send, ShieldCheck, Flag, Pencil, Trash2, Bookmark, BookmarkMinus, Flame, Search, X, Bell, CheckCheck, CornerDownRight,
   EyeOff, Eye, Drama,
 } from 'lucide-react'
 import type { User } from '@/lib/types'
@@ -470,8 +470,8 @@ function DaftarKomentar({ topikId, onJumlah }: { topikId: string; onJumlah: (del
 
 // ───────────────────────── topik ─────────────────────────
 
-function KartuTopik({ t, onUbah }: { t: Topik; onUbah: (t: Topik | null) => void }) {
-  const [bukaKomentar, setBukaKomentar] = useState(false)
+function KartuTopik({ t, onUbah, bukaAwal }: { t: Topik; onUbah: (t: Topik | null) => void; bukaAwal?: boolean }) {
+  const [bukaKomentar, setBukaKomentar] = useState(!!bukaAwal)
   const [panjang, setPanjang] = useState(t.isi.length <= 400)
 
   const suka = async () => {
@@ -490,8 +490,8 @@ function KartuTopik({ t, onUbah }: { t: Topik; onUbah: (t: Topik | null) => void
     } catch (e) { gagal(e) }
   }
   const itemSemat = t.disematkan
-    ? { label: 'Lepas semat', icon: <PinOff size={14} />, onClick: semat }
-    : { label: 'Sematkan', icon: <Pin size={14} />, onClick: semat }
+    ? { label: 'Lepas semat', icon: <BookmarkMinus size={14} />, onClick: semat }
+    : { label: 'Sematkan', icon: <Bookmark size={14} />, onClick: semat }
 
   const menu = [...(t.status === 'tampil' ? [] : [itemSemat]), ...(t.milik_saya
     ? [
@@ -530,18 +530,19 @@ function KartuTopik({ t, onUbah }: { t: Topik; onUbah: (t: Topik | null) => void
         <button type="button" className={t.sudah_suka ? 'rs-aktif' : ''} onClick={suka}
           aria-label={`Suka (${t.jumlah_suka})`}>
           <span className="rs-angka">{t.jumlah_suka}</span>
-          <Heart size={17} fill={t.sudah_suka ? 'currentColor' : 'none'} /> Suka
+          <Heart size={17} fill={t.sudah_suka ? 'currentColor' : 'none'} /> <span className="rs-aksi-label">Suka</span>
         </button>
         <button type="button" onClick={() => setBukaKomentar((v) => !v)} aria-expanded={bukaKomentar}
           aria-label={`Komentar (${t.jumlah_komentar})`}>
           <span className="rs-angka">{t.jumlah_komentar}</span>
-          <MessageCircle size={17} /> Komentar
+          <MessageCircle size={17} /> <span className="rs-aksi-label">Komentar</span>
         </button>
         <button type="button" className={t.disematkan ? 'rs-aktif-semat' : ''} onClick={semat}
           aria-pressed={t.disematkan} title={t.disematkan ? 'Lepas semat' : 'Sematkan topik ini'}
           aria-label={`${t.disematkan ? 'Disematkan' : 'Sematkan'} (${t.jumlah_semat} orang menyematkan)`}>
           <span className="rs-angka">{t.jumlah_semat}</span>
-          <Pin size={17} fill={t.disematkan ? 'currentColor' : 'none'} /> {t.disematkan ? 'Disematkan' : 'Sematkan'}
+          <Bookmark size={17} fill={t.disematkan ? 'currentColor' : 'none'} />{' '}
+          <span className="rs-aksi-label">{t.disematkan ? 'Disematkan' : 'Sematkan'}</span>
         </button>
       </div>}
       {bukaKomentar && t.status === 'tampil' && (
@@ -701,6 +702,152 @@ function PanelPopuler({ versi, onUbah }: {
   )
 }
 
+// ───────────────────────── notifikasi (lonceng) ─────────────────────────
+
+interface Notifikasi {
+  kunci: string
+  jenis: 'komentar' | 'balasan' | 'suka_topik' | 'suka_komentar'
+  topik_id: string
+  komentar_id: string | null
+  jumlah: number
+  belum_dibaca: number
+  terakhir: string
+  cuplikan_topik: string | null
+  cuplikan_komentar: string | null
+  topik_tampil: boolean
+}
+
+const POLL_NOTIF_MS = 60_000
+
+function kalimatNotif(n: Notifikasi): string {
+  const siapa = n.jumlah > 1 ? `${n.jumlah} orang` : 'Seseorang'
+  switch (n.jenis) {
+    case 'komentar': return `${siapa} mengomentari topikmu`
+    case 'balasan': return `${siapa} membalas komentarmu`
+    case 'suka_topik': return `${siapa} menyukai topikmu`
+    default: return `${siapa} menyukai komentarmu`
+  }
+}
+
+/** Minta sidebar menghitung ulang badge (angka Ruang Suara ikut di dalamnya). */
+const segarkanBadgeSidebar = () => window.dispatchEvent(new Event('sidebar-badges:refresh'))
+
+function LoncengNotif({ onBukaTopik }: { onBukaTopik: (topikId: string) => void }) {
+  const [jumlah, setJumlah] = useState(0)
+  const [buka, setBuka] = useState(false)
+  const [daftar, setDaftar] = useState<Notifikasi[] | null>(null)
+  const [versi, setVersi] = useState(0)
+  const ref = useRef<HTMLDivElement>(null)
+
+  // Angka di lonceng: saat dimuat, berkala, dan saat tab kembali aktif.
+  useEffect(() => {
+    let batal = false
+    const muat = () => api<{ data: { belum_dibaca: number } }>('notifikasi/jumlah')
+      .then((r) => { if (!batal) setJumlah(r.data.belum_dibaca) })
+      .catch(() => {})
+    muat()
+    const t = setInterval(muat, POLL_NOTIF_MS)
+    const fokus = () => { if (document.visibilityState === 'visible') muat() }
+    document.addEventListener('visibilitychange', fokus)
+    return () => { batal = true; clearInterval(t); document.removeEventListener('visibilitychange', fokus) }
+  }, [versi])
+
+  useEffect(() => {
+    if (!buka) return
+    let batal = false
+    api<{ data: Notifikasi[] }>('notifikasi')
+      .then((r) => { if (!batal) setDaftar(r.data) })
+      .catch((e) => { if (!batal) { setDaftar([]); gagal(e) } })
+    const tutup = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setBuka(false) }
+    document.addEventListener('mousedown', tutup)
+    return () => { batal = true; document.removeEventListener('mousedown', tutup) }
+  }, [buka])
+
+  const tandai = async (body: { kunci?: string; semua?: boolean }) => {
+    try {
+      await api('notifikasi/baca', { method: 'POST', body: JSON.stringify(body) })
+      setDaftar((d) => d && d.map((n) => (body.semua || n.kunci === body.kunci ? { ...n, belum_dibaca: 0 } : n)))
+      setVersi((v) => v + 1)
+      segarkanBadgeSidebar()
+    } catch (e) { gagal(e) }
+  }
+
+  const pilih = (n: Notifikasi) => {
+    if (n.belum_dibaca) void tandai({ kunci: n.kunci })
+    setBuka(false)
+    if (n.topik_tampil) onBukaTopik(n.topik_id)
+  }
+
+  return (
+    <div className="rs-lonceng" ref={ref}>
+      <button type="button" className="rs-ikon-btn rs-lonceng__btn" onClick={() => setBuka((v) => !v)}
+        aria-label={jumlah ? `Notifikasi (${jumlah} belum dibaca)` : 'Notifikasi'} aria-expanded={buka}
+        title="Notifikasi Ruang Suara">
+        <Bell size={17} />
+        {jumlah > 0 && <span className="rs-lonceng__angka">{jumlah > 99 ? '99+' : jumlah}</span>}
+      </button>
+      {buka && (
+        <div className="rs-lonceng__panel" role="dialog" aria-label="Notifikasi">
+          <div className="rs-lonceng__kepala">
+            <span>Notifikasi</span>
+            {daftar?.some((n) => n.belum_dibaca) && (
+              <button type="button" className="rs-link" onClick={() => tandai({ semua: true })}>
+                <CheckCheck size={14} /> Tandai semua dibaca
+              </button>
+            )}
+          </div>
+          {daftar === null && <div className="rs-muat">Memuat…</div>}
+          {daftar?.length === 0 && (
+            <div className="rs-lonceng__kosong">Belum ada notifikasi. Komentar dan suka pada tulisanmu akan muncul di sini.</div>
+          )}
+          <ul className="rs-lonceng__daftar">
+            {daftar?.map((n) => (
+              <li key={n.kunci}>
+                <button type="button" className={`rs-lonceng__item${n.belum_dibaca ? ' rs-lonceng__item--baru' : ''}`}
+                  onClick={() => pilih(n)}>
+                  <span className={`rs-lonceng__ikon rs-lonceng__ikon--${n.jenis}`}>
+                    {n.jenis === 'komentar' ? <MessageCircle size={15} />
+                      : n.jenis === 'balasan' ? <CornerDownRight size={15} />
+                        : <Heart size={15} fill="currentColor" />}
+                  </span>
+                  <span className="rs-lonceng__teks">
+                    <b>{kalimatNotif(n)}</b>
+                    <span className="rs-lonceng__cuplikan">
+                      {n.topik_tampil ? `“${n.cuplikan_komentar || n.cuplikan_topik}”` : 'Topik sedang disembunyikan moderator'}
+                    </span>
+                    <span className="rs-lonceng__waktu">{waktuRelatif(n.terakhir)}</span>
+                  </span>
+                  {n.belum_dibaca > 0 && <span className="rs-lonceng__titik" aria-label="Belum dibaca" />}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** Membuka satu topik (dari notifikasi) dalam modal, dengan komentar langsung terbuka. */
+function ModalTopik({ topikId, onClose }: { topikId: string; onClose: () => void }) {
+  const [t, setT] = useState<Topik | null>(null)
+  useEffect(() => {
+    let batal = false
+    api<{ data: Topik }>(`topik/${topikId}`)
+      .then((r) => { if (!batal) setT(r.data) })
+      .catch((e) => { if (!batal) { gagal(e); onClose() } })
+    return () => { batal = true }
+  }, [topikId, onClose])
+  return (
+    <Modal open size="lg" icon="chat-square-text" title="Topik" onClose={onClose}>
+      <ModalBody>
+        {t ? <KartuTopik t={t} bukaAwal onUbah={(baru) => (baru ? setT(baru) : onClose())} />
+          : <div className="rs-muat">Memuat…</div>}
+      </ModalBody>
+    </Modal>
+  )
+}
+
 // ───────────────────────── halaman ─────────────────────────
 
 type Urut = 'terbaru' | 'aktif' | 'saya' | 'semat'
@@ -729,6 +876,8 @@ export default function RuangSuaraView({ user: _user }: { user: User }) {
   const [memuat, setMemuat] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const atasDaftar = useRef<HTMLDivElement>(null)
+  const [topikDibuka, setTopikDibuka] = useState<string | null>(null)
+  const tutupTopik = useCallback(() => setTopikDibuka(null), [])
 
   // Status moderator + angka di tab Topik Saya & Disematkan.
   useEffect(() => {
@@ -814,6 +963,7 @@ export default function RuangSuaraView({ user: _user }: { user: User }) {
               aria-label="Etika bersuara" onClick={tampilkanEtika}>
               <ShieldCheck size={17} />
             </button>
+            <LoncengNotif onBukaTopik={setTopikDibuka} />
           </p>
         </section>
 
@@ -875,6 +1025,7 @@ export default function RuangSuaraView({ user: _user }: { user: User }) {
           onUbah={(lama, baru) => { if (ubahAngkaTab(lama, baru)) setVersiInfo((v) => v + 1) }} />
       </div>
       <ModalLaporan />
+      {topikDibuka && <ModalTopik topikId={topikDibuka} onClose={tutupTopik} />}
     </div>
   )
 }

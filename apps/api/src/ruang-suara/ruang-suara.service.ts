@@ -39,6 +39,11 @@ export const BATAS_LAPORAN_SEMBUNYI = 5;
 export const ALASAN_LAPORAN = ['kasar', 'perundungan', 'sara', 'spam', 'data_pribadi', 'lainnya'] as const;
 const PER_HALAMAN_TOPIK = 20;
 const JUMLAH_POPULER = 5;
+const HARI_NOTIF = 30;
+const HARI_SIMPAN_NOTIF = 60;
+const JUMLAH_NOTIF = 30;
+const BATAS_PINDAI_NOTIF = 5000;
+type JenisNotif = 'komentar' | 'balasan' | 'suka_topik' | 'suka_komentar';
 const HARI_POPULER = 30;
 const PER_HALAMAN_KOMENTAR = 30;
 const PER_HALAMAN_BALASAN = 20;
@@ -531,11 +536,13 @@ export class RuangSuaraService {
           topikId, kunci, nomor);
       }
 
+      let indukNomor: number | null = null;
       if (indukId) {
         const [induk] = await this.q(tx,
-          `SELECT id FROM ruang_suara_komentar
+          `SELECT id, nomor FROM ruang_suara_komentar
             WHERE id = $1::bigint AND topik_id = $2::bigint AND induk_id IS NULL AND status = 'tampil'`,
           indukId, topikId);
+        indukNomor = angka(induk?.nomor);
         if (!induk) throw new BadRequestException('Komentar yang dibalas tidak ditemukan');
         await this.q(tx,
           `UPDATE ruang_suara_komentar SET jumlah_balasan = jumlah_balasan + 1 WHERE id = $1::bigint`, indukId);
@@ -551,6 +558,11 @@ export class RuangSuaraService {
         `UPDATE ruang_suara_topik
             SET jumlah_komentar = jumlah_komentar + 1, aktivitas_terakhir = NOW()
           WHERE id = $1::bigint`, topikId);
+      // Notifikasi: penulis komentar yang dibalas, dan penulis topik.
+      if (indukId && indukNomor !== null) {
+        await this.catatNotif(tx, topikId, indukNomor, 'balasan', indukId, kunci);
+      }
+      if (indukNomor !== 0) await this.catatNotif(tx, topikId, 0, 'komentar', '0', kunci);
       return { row, nomor };
     });
     return { ...this.komentarDto(row, topikId, nomor), balasan: [] };
@@ -712,8 +724,141 @@ export class RuangSuaraService {
           `UPDATE ${target.tabel} SET jumlah_suka = GREATEST(jumlah_suka + $2::int, 0)
             WHERE id = $1::bigint RETURNING jumlah_suka`, target.id, suka ? 1 : -1)
         : await this.q(tx, `SELECT jumlah_suka FROM ${target.tabel} WHERE id = $1::bigint`, target.id);
+      if (suka && berubah.length) {
+        if (komentarId === '0') {
+          await this.catatNotif(tx, topikId, 0, 'suka_topik', '0', kunci);
+        } else {
+          const [k] = await this.q(tx, `SELECT nomor FROM ruang_suara_komentar WHERE id = $1::bigint`, komentarId);
+          if (k) await this.catatNotif(tx, topikId, angka(k.nomor), 'suka_komentar', komentarId, kunci);
+        }
+      }
       return { sudah_suka: suka, jumlah_suka: angka(row.jumlah_suka) };
     });
+  }
+
+  // ───────────────────────── notifikasi (anonim) ─────────────────────────
+
+  /**
+   * Catat notifikasi untuk peserta bernomor `nomorPenerima` di topik ini.
+   * Penerima & pelaku disimpan sebagai KUNCI per topik (bukan user_id), jadi tabel
+   * notifikasi tidak membuka siapa pemilik topik/komentar. Aksi terhadap tulisan
+   * sendiri tidak dicatat. Satu orang hanya satu baris per sasaran (suka/batal suka
+   * berulang tidak membanjiri), dan barisnya "dibangunkan" lagi bila terulang.
+   */
+  private async catatNotif(db: Db, topikId: string, nomorPenerima: number, jenis: JenisNotif,
+    sasaranId: string, kunciPelaku: string) {
+    await this.q(db,
+      `INSERT INTO ruang_suara_notif (topik_id, kunci, jenis, komentar_id, pelaku)
+       SELECT p.topik_id, p.kunci, $3, $4::bigint, decode($5, 'hex')
+         FROM ruang_suara_peserta p
+        WHERE p.topik_id = $1::bigint AND p.nomor = $2::int AND p.kunci <> decode($5, 'hex')
+       ON CONFLICT (kunci, jenis, topik_id, komentar_id, pelaku)
+       DO UPDATE SET dibaca = FALSE, created_at = NOW()`,
+      topikId, nomorPenerima, jenis, sasaranId, kunciPelaku);
+  }
+
+  /**
+   * Baris notifikasi milik pemanggil (30 hari terakhir). Kunci dihitung sekali per
+   * topik lalu dicocokkan; tidak ada kolom yang bisa dipakai menebak penerimanya.
+   */
+  private async notifSaya(user: UserRuangSuara, hanyaBelumDibaca: boolean) {
+    const rows = await this.q(this.prisma,
+      `SELECT id::text AS id, topik_id::text AS topik_id, encode(kunci, 'hex') AS k, jenis,
+              komentar_id::text AS komentar_id, dibaca, created_at
+         FROM ruang_suara_notif
+        WHERE created_at > NOW() - INTERVAL '${HARI_NOTIF} days'
+              ${hanyaBelumDibaca ? 'AND dibaca = FALSE' : ''}
+        ORDER BY id DESC
+        LIMIT ${BATAS_PINDAI_NOTIF}`);
+    const kunciTopik = new Map<string, string>();
+    return rows.filter((r) => {
+      const t = String(r.topik_id);
+      if (!kunciTopik.has(t)) kunciTopik.set(t, this.kunci(t, user));
+      return r.k === kunciTopik.get(t);
+    });
+  }
+
+  /** Angka badge: jumlah kelompok notifikasi yang belum dibaca. */
+  async jumlahNotifikasi(user: UserRuangSuara) {
+    await this.pastikanAkses(user);
+    if (Math.random() < 0.01) {
+      // Pembersihan sesekali; notifikasi lama tidak pernah ditampilkan lagi.
+      await this.q(this.prisma,
+        `DELETE FROM ruang_suara_notif WHERE created_at < NOW() - INTERVAL '${HARI_SIMPAN_NOTIF} days'`);
+    }
+    const rows = await this.notifSaya(user, true);
+    const grup = new Set(rows.map((r) => `${r.jenis}:${r.topik_id}:${r.komentar_id}`));
+    return { belum_dibaca: grup.size };
+  }
+
+  /**
+   * Daftar notifikasi, dikelompokkan per (jenis, topik, sasaran):
+   * "3 orang menyukai topikmu", "2 komentar baru di topikmu", dst.
+   */
+  async daftarNotifikasi(user: UserRuangSuara) {
+    await this.pastikanAkses(user);
+    const rows = await this.notifSaya(user, false);
+    const grup = new Map<string, {
+      kunci: string; jenis: JenisNotif; topik_id: string; komentar_id: string;
+      jumlah: number; belum_dibaca: number; terakhir: Date;
+    }>();
+    for (const r of rows) {
+      const key = `${r.jenis}:${r.topik_id}:${r.komentar_id}`;
+      const g = grup.get(key) || {
+        kunci: key, jenis: r.jenis, topik_id: String(r.topik_id), komentar_id: String(r.komentar_id),
+        jumlah: 0, belum_dibaca: 0, terakhir: new Date(r.created_at),
+      };
+      g.jumlah += 1;
+      if (!r.dibaca) g.belum_dibaca += 1;
+      const waktu = new Date(r.created_at);
+      if (waktu > g.terakhir) g.terakhir = waktu;
+      grup.set(key, g);
+    }
+    const daftar = [...grup.values()]
+      .sort((a, b) => (b.belum_dibaca > 0 ? 1 : 0) - (a.belum_dibaca > 0 ? 1 : 0) || b.terakhir.getTime() - a.terakhir.getTime())
+      .slice(0, JUMLAH_NOTIF);
+
+    // Cuplikan topik & komentar sasaran dalam dua query.
+    const topikIds = [...new Set(daftar.map((g) => g.topik_id))];
+    const komentarIds = [...new Set(daftar.map((g) => g.komentar_id).filter((id) => id !== '0'))];
+    const topik = topikIds.length ? await this.q(this.prisma,
+      `SELECT id::text AS id, isi, status FROM ruang_suara_topik WHERE id = ANY($1::bigint[])`, topikIds) : [];
+    const komentar = komentarIds.length ? await this.q(this.prisma,
+      `SELECT id::text AS id, isi, status FROM ruang_suara_komentar WHERE id = ANY($1::bigint[])`, komentarIds) : [];
+    const isiTopik = new Map(topik.map((t) => [String(t.id), t]));
+    const isiKomentar = new Map(komentar.map((k) => [String(k.id), k]));
+    const cuplik = (s: string) => (s.length > 90 ? `${s.slice(0, 90)}…` : s);
+
+    return daftar
+      .filter((g) => isiTopik.has(g.topik_id))
+      .map((g) => {
+        const t = isiTopik.get(g.topik_id);
+        const k = g.komentar_id !== '0' ? isiKomentar.get(g.komentar_id) : null;
+        return {
+          kunci: g.kunci,
+          jenis: g.jenis,
+          topik_id: g.topik_id,
+          komentar_id: g.komentar_id === '0' ? null : g.komentar_id,
+          jumlah: g.jumlah,
+          belum_dibaca: g.belum_dibaca,
+          terakhir: g.terakhir.toISOString(),
+          cuplikan_topik: t.status === 'tampil' ? cuplik(String(t.isi)) : null,
+          cuplikan_komentar: k && k.status === 'tampil' ? cuplik(String(k.isi)) : null,
+          topik_tampil: t.status === 'tampil',
+        };
+      });
+  }
+
+  /** Tandai dibaca: semua, atau satu kelompok (kunci "jenis:topik:sasaran"). */
+  async tandaiNotifikasi(user: UserRuangSuara, body: { kunci?: unknown; semua?: unknown }) {
+    await this.pastikanAkses(user);
+    const rows = await this.notifSaya(user, true);
+    const pilih = body?.semua ? rows : rows.filter((r) => `${r.jenis}:${r.topik_id}:${r.komentar_id}` === String(body?.kunci || ''));
+    if (pilih.length) {
+      await this.q(this.prisma,
+        `UPDATE ruang_suara_notif SET dibaca = TRUE WHERE id = ANY($1::bigint[])`, pilih.map((r) => String(r.id)));
+    }
+    return { ditandai: pilih.length };
   }
 
   // ───────────────────────── laporan & moderasi ─────────────────────────

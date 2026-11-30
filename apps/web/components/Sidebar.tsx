@@ -7,6 +7,7 @@ import { useModalBlur } from './ModalBlurProvider'
 import { swalError } from '@/lib/swal-premium'
 import { buildSidebarGroups, humanize, effectiveMenuRoles, type MenuGroupDef } from '@/lib/sidebar-menu'
 import { RiArrowDropDownFill } from 'react-icons/ri'
+import { MessagesSquare, NotebookPen, type LucideIcon } from 'lucide-react'
 import './sidebar.css'
 
 // Detect if any modal is open via ModalBlurContext
@@ -207,6 +208,31 @@ const getMenuIcon = (page: string | null | undefined, title: string) => {
   if (p.includes('siswa')) return 'fa-id-card'
   if (p.includes('lainnya') || p.includes('lain-lain') || p.includes('lain')) return 'fa-ellipsis'
   return DEFAULT_ICON
+}
+
+/**
+ * Halaman yang ikonnya memakai Lucide (bukan FontAwesome). Halaman lain tetap
+ * memakai getMenuIcon. Ukuran 1em supaya mengikuti font-size .menu-icon/.pinned-ico.
+ */
+const IKON_LUCIDE: Record<string, LucideIcon> = {
+  'ruang-suara': MessagesSquare,
+  'catatan-saya': NotebookPen,
+}
+
+function MenuIcon({ page, label, className = '', ...rest }: {
+  page: string
+  label: string
+  className?: string
+} & Omit<React.HTMLAttributes<HTMLElement>, 'className'>) {
+  const Ikon = IKON_LUCIDE[page]
+  if (Ikon) {
+    return (
+      <span className={`${className} menu-ico-lucide`} {...rest}>
+        <Ikon size="1em" strokeWidth={2.25} aria-hidden />
+      </span>
+    )
+  }
+  return <i className={`fa-solid ${getMenuIcon(page, label)} ${className}`} {...rest}></i>
 }
 
 // Simpan pin ke DB per user (fire-and-forget; localStorage tetap jadi cache lokal)
@@ -763,13 +789,15 @@ export default function Sidebar({
                     onMouseEnter={() => onPrefetch?.(p.id)}
                     onFocus={() => onPrefetch?.(p.id)}
                   >
-                    <i
-                      className={`fa-solid ${getMenuIcon(p.id, p.label)} pinned-ico pin-ico active`}
+                    <MenuIcon
+                      page={p.id}
+                      label={p.label}
+                      className="pinned-ico pin-ico active"
                       title="Lepas dari pinned"
                       aria-label="Lepas dari pinned"
                       role="button"
                       onClick={e => { e.stopPropagation(); togglePin(p.id) }}
-                    ></i>
+                    />
                     <span className="menu-label"><MenuName label={p.label} n={badgeOf(p.id)} /></span>
                   </button>
                 </div>
@@ -802,13 +830,15 @@ export default function Sidebar({
                             onMouseEnter={() => onPrefetch?.(c.id)}
                             onFocus={() => onPrefetch?.(c.id)}
                           >
-                            <i
-                              className={`fa-solid ${getMenuIcon(c.id, c.label)} menu-icon pin-ico ${pinned.includes(c.id) ? 'active' : ''}`}
+                            <MenuIcon
+                              page={c.id}
+                              label={c.label}
+                              className={`menu-icon pin-ico ${pinned.includes(c.id) ? 'active' : ''}`}
                               title={pinned.includes(c.id) ? 'Lepas dari pinned' : 'Sematkan'}
                               aria-label={pinned.includes(c.id) ? 'Lepas dari pinned' : 'Sematkan'}
                               role="button"
                               onClick={e => { e.stopPropagation(); togglePin(c.id) }}
-                            ></i>
+                            />
                             <span className="menu-label"><MenuName label={c.label} n={badgeOf(c.id)} /></span>
                           </button>
                         </div>

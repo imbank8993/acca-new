@@ -131,6 +131,23 @@ export class RuangSuaraController {
     return { success: true, data: await this.service.setSukaKomentar(this.user(req), id, false) };
   }
 
+  @Get('notifikasi')
+  @Header('Cache-Control', 'private, no-store')
+  async daftarNotifikasi(@Req() req: any) {
+    return { success: true, data: await this.service.daftarNotifikasi(this.user(req)) };
+  }
+
+  @Get('notifikasi/jumlah')
+  @Header('Cache-Control', 'private, no-store')
+  async jumlahNotifikasi(@Req() req: any) {
+    return { success: true, data: await this.service.jumlahNotifikasi(this.user(req)) };
+  }
+
+  @Post('notifikasi/baca')
+  async bacaNotifikasi(@Req() req: any, @Body() body: any) {
+    return { success: true, data: await this.service.tandaiNotifikasi(this.user(req), body) };
+  }
+
   @Post('laporan')
   async lapor(@Req() req: any, @Body() body: any) {
     return { success: true, data: await this.service.lapor(this.user(req), body) };
