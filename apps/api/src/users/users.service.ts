@@ -1202,7 +1202,10 @@ export class UsersService {
       this.presence.update(String(user.id), connection.session, connection.tabId, connection.sequence, connection.online);
       if (!connection.online) return { success: true };
     }
-    const locName = (location || '').trim().substring(0, 255) || null;
+    let locName = (location || '').trim().substring(0, 255) || null;
+    // Ruang Suara bersifat anonim: "sedang di Ruang Suara" pada halaman Monitoring,
+    // dicocokkan dengan waktu sebuah topik muncul, bisa membuka identitas penulis.
+    if (locName && /ruang[\s_-]*suara/i.test(locName)) locName = null;
     // Primary key langsung bila ada: kondisi OR auth_id/id pada getUserWhereClause
     // tidak bisa memakai index PK saja dan memindai tabel bila auth_id tak ber-index.
     let where: any = null;

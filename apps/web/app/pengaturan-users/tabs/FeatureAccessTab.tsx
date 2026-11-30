@@ -66,6 +66,15 @@ interface ModulItem {
  * `@FeatureAccess('<settingKey>')` pada endpoint terkait.
  */
 const MODUL: ModulItem[] = [
+    // ─── RUANG SUARA ─────────────────────────────────────────────────────
+    {
+        settingKey: 'ruang_suara.moderasi',
+        isCapability: true,
+        judul: 'Moderasi Ruang Suara',
+        ikon: 'bi-shield-check',
+        keterangan: 'Meninjau tulisan anonim yang dilaporkan, lalu menampilkan atau menyembunyikannya. Identitas penulis tidak pernah terlihat.',
+        grup: 'Beranda',
+    },
     // ─── KLINIK PEMBELAJARAN ─────────────────────────────────────────────
     {
         settingKey: 'klinik.kelola_sesi',

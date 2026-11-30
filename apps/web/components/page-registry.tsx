@@ -73,6 +73,7 @@ const FormBuilderPage = lazy(() => import('@/app/form/builder/view'))
 const FormResponsesPage = lazy(() => import('@/app/form/responses/view'))
 const DataSystemPage = lazy(() => import('@/app/data-sistem/view'))
 const CatatanSayaPage = lazy(() => import('@/app/catatan-saya/view'))
+const RuangSuaraPage = lazy(() => import('@/app/ruang-suara/view'))
 
 /**
  * Halaman utilitas yang boleh diakses walau tidak ada di pagesArray user.
@@ -205,6 +206,9 @@ export const PAGE_COMPONENTS: Record<string, (user: User, onRefreshUser: () => P
 
     // CATATAN SAYA — catatan pribadi seluruh user
     'catatan-saya': (user) => <CatatanSayaPage user={user} />,
+
+    // RUANG SUARA — topik & komentar anonim; siapa yang ikut diatur di Akses Halaman
+    'ruang-suara': (user) => <RuangSuaraPage user={user} />,
 
 }
 

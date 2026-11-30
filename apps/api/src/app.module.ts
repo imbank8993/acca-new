@@ -61,6 +61,7 @@ import { BankDataModule } from './bank-data/bank-data.module';
 import { DataSystemModule } from './data-system/data-system.module';
 import { SsoModule } from './sso/sso.module';
 import { CatatanPribadiModule } from './catatan-pribadi/catatan-pribadi.module';
+import { RuangSuaraModule } from './ruang-suara/ruang-suara.module';
 
 @Module({
   imports: [
@@ -124,6 +125,7 @@ import { CatatanPribadiModule } from './catatan-pribadi/catatan-pribadi.module';
     DataSystemModule,
     SsoModule,
     CatatanPribadiModule,
+    RuangSuaraModule,
     ThrottlerModule.forRoot([{
       ttl: 60000,
       limit: 120,

@@ -107,6 +107,13 @@ export const CAPABILITIES = {
         defaultRoles: ['ADMIN'],
         description: 'Menyalakan subjek, memilih kolom yang boleh keluar, dan membaca jejak unduhan',
     },
+    // === RUANG SUARA ===
+    'ruang_suara.moderasi': {
+        page: 'ruang-suara',
+        label: 'Moderasi Ruang Suara',
+        defaultRoles: ['ADMIN'],
+        description: 'Meninjau tulisan yang dilaporkan, lalu menampilkan atau menyembunyikannya. Moderator tidak pernah melihat identitas penulis',
+    },
     // CATATAN: wewenang halaman Master Data TIDAK dikelola di sini.
     //
     // Sempat ditambahkan `master.kelola` di berkas ini, lalu dibatalkan: tabel
