@@ -31,8 +31,10 @@ import { aliasPeserta } from './ruang-suara.alias';
 
 export const HALAMAN = 'ruang-suara';
 export const KAPABILITAS_MODERASI = 'ruang_suara.moderasi';
-export const MAKS_ISI_TOPIK = 2000;
-export const MAKS_ISI_KOMENTAR = 1000;
+export const MAKS_ISI_TOPIK = 3000;
+export const MAKS_ISI_KOMENTAR = 3000;
+/** Batas utama tulisan (topik, komentar, balasan); batas karakter hanya pengaman. */
+export const MAKS_KATA = 250;
 export const BATAS_LAPORAN_SEMBUNYI = 5;
 export const ALASAN_LAPORAN = ['kasar', 'perundungan', 'sara', 'spam', 'data_pribadi', 'lainnya'] as const;
 const PER_HALAMAN_TOPIK = 20;
@@ -108,6 +110,7 @@ export class RuangSuaraService {
     if (typeof v !== 'string') throw new BadRequestException('Isi wajib diisi');
     const isi = v.replace(/\r\n/g, '\n').replace(/\n{4,}/g, '\n\n\n').trim();
     if (!isi) throw new BadRequestException('Isi wajib diisi');
+    if (isi.split(/\s+/).length > MAKS_KATA) throw new BadRequestException(`Isi maksimal ${MAKS_KATA} kata`);
     if (isi.length > maks) throw new BadRequestException(`Isi maksimal ${maks} karakter`);
     return isi;
   }

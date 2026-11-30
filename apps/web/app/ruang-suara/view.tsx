@@ -1,10 +1,10 @@
 'use client'
 
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import Swal from 'sweetalert2'
 import {
   Heart, MessageCircle, MoreHorizontal, Send, ShieldCheck, Flag, Pencil, Trash2,
-  Megaphone, EyeOff, Eye, RefreshCw, Drama,
+  EyeOff, Eye, Drama,
 } from 'lucide-react'
 import type { User } from '@/lib/types'
 import './ruang-suara.css'
@@ -55,8 +55,10 @@ interface ItemModerasi {
   created_at: string
 }
 
-const MAKS_TOPIK = 2000
-const MAKS_KOMENTAR = 1000
+/** Batas tulisan: 250 kata (dan 3000 karakter sebagai pengaman), sama dengan API. */
+const MAKS_KATA = 250
+const MAKS_KARAKTER = 3000
+const hitungKata = (s: string) => (s.trim() ? s.trim().split(/\s+/).length : 0)
 const LABEL_ALASAN: Record<string, string> = {
   kasar: 'Kata-kata kasar',
   perundungan: 'Perundungan / menyerang seseorang',
@@ -104,7 +106,8 @@ async function mintaTeks(judul: string, awal: string, maks: number): Promise<str
     showCancelButton: true,
     confirmButtonText: 'Simpan',
     cancelButtonText: 'Batal',
-    inputValidator: (v) => (!v?.trim() ? 'Isi tidak boleh kosong' : undefined),
+    inputValidator: (v) => (!v?.trim() ? 'Isi tidak boleh kosong'
+      : hitungKata(v) > MAKS_KATA ? `Maksimal ${MAKS_KATA} kata (sekarang ${hitungKata(v)})` : undefined),
   })
   return isConfirmed ? String(value).trim() : null
 }
@@ -140,6 +143,19 @@ async function laporkan(target: { topik_id?: string; komentar_id?: string }) {
     })
     return r.data
   } catch (e) { gagal(e); return null }
+}
+
+function tampilkanEtika() {
+  Swal.fire({
+    title: 'Etika bersuara',
+    html: `<ul class="rs-etika-daftar">
+      <li><b>Jangan menyebut nama</b>, kelas, jabatan, atau ciri yang mengarah ke orang tertentu, termasuk dirimu sendiri.</li>
+      <li><b>Gunakan bahasa yang santun.</b> Hindari kata kasar, hinaan, ejekan, dan ucapan bernuansa SARA.</li>
+      <li>Kritik perilaku atau kebijakannya, <b>bukan orangnya</b>. Sertakan usulan bila bisa.</li>
+      <li>Tulisan yang melanggar dapat dilaporkan dan <b>disembunyikan</b> oleh moderator.</li>
+    </ul>`,
+    confirmButtonText: 'Saya mengerti',
+  })
 }
 
 // ───────────────────────── komponen kecil ─────────────────────────
@@ -182,13 +198,25 @@ function Menu({ items }: { items: { label: string; icon: React.ReactNode; onClic
   )
 }
 
-function KotakTulis({ placeholder, maks, onKirim, autoFocus, kecil }: {
-  placeholder: string; maks: number; onKirim: (isi: string) => Promise<boolean>; autoFocus?: boolean; kecil?: boolean
+function KotakTulis({ placeholder, onKirim, autoFocus, kecil }: {
+  placeholder: string; onKirim: (isi: string) => Promise<boolean>; autoFocus?: boolean; kecil?: boolean
 }) {
   const [isi, setIsi] = useState('')
   const [kirim, setKirim] = useState(false)
+  const ref = useRef<HTMLTextAreaElement>(null)
+  const kata = hitungKata(isi)
+  const lewat = kata > MAKS_KATA
+
+  // Tinggi kolom mengikuti isi; setelah batas tinggi, kolom bisa digulir.
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = `${el.scrollHeight + 2}px`
+  }, [isi])
+
   const submit = async () => {
-    if (!isi.trim() || kirim) return
+    if (!isi.trim() || kirim || lewat) return
     setKirim(true)
     const ok = await onKirim(isi.trim())
     setKirim(false)
@@ -197,17 +225,28 @@ function KotakTulis({ placeholder, maks, onKirim, autoFocus, kecil }: {
   return (
     <div className={`rs-tulis${kecil ? ' rs-tulis--kecil' : ''}`}>
       <textarea
+        ref={ref}
         value={isi}
         autoFocus={autoFocus}
-        maxLength={maks}
-        rows={kecil ? 1 : 3}
+        maxLength={MAKS_KARAKTER}
+        rows={kecil ? 1 : 2}
         placeholder={placeholder}
+        aria-invalid={lewat}
         onChange={(e) => setIsi(e.target.value)}
-        onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) submit() }}
+        onKeyDown={(e) => {
+          // Enter = kirim, Shift+Enter = baris baru. Abaikan saat IME sedang merangkai huruf.
+          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+            e.preventDefault()
+            submit()
+          }
+        }}
       />
       <div className="rs-tulis__aksi">
-        {isi.length > maks * 0.8 && <span className="rs-tulis__hitung">{isi.length}/{maks}</span>}
-        <button type="button" className="rs-btn rs-btn--utama" disabled={!isi.trim() || kirim} onClick={submit}>
+        {kata > MAKS_KATA * 0.8 && (
+          <span className={`rs-tulis__hitung${lewat ? ' rs-tulis__hitung--lewat' : ''}`}>{kata}/{MAKS_KATA} kata</span>
+        )}
+        <button type="button" className="rs-btn rs-btn--utama" disabled={!isi.trim() || kirim || lewat} onClick={submit}
+          title={lewat ? `Maksimal ${MAKS_KATA} kata` : 'Kirim (Enter)'}>
           <Send size={15} />{kecil ? '' : ' Kirim'}
         </button>
       </div>
@@ -239,7 +278,7 @@ function ItemKomentar({ k, onUbah, onBalas }: {
   const menu = k.milik_saya
     ? [
       { label: 'Edit', icon: <Pencil size={14} />, onClick: async () => {
-        const isi = await mintaTeks('Edit komentar', k.isi || '', MAKS_KOMENTAR)
+        const isi = await mintaTeks('Edit komentar', k.isi || '', MAKS_KARAKTER)
         if (!isi) return
         try { const r = await api<{ data: Komentar }>(`komentar/${k.id}`, { method: 'PATCH', body: JSON.stringify({ isi }) }); onUbah({ ...k, ...r.data, balasan: k.balasan }, k.id) } catch (e) { gagal(e) }
       } },
@@ -314,7 +353,7 @@ function UtasKomentar({ topikId, k, onUbah, onTambahKomentar }: {
             <button type="button" className="rs-link" onClick={muatBalasan}>Lihat {sisa} balasan lainnya</button>
           )}
           {tulisBalas && (
-            <KotakTulis kecil autoFocus maks={MAKS_KOMENTAR} placeholder="Tulis balasan anonim…"
+            <KotakTulis kecil autoFocus placeholder="Tulis balasan anonim…"
               onKirim={async (isi) => {
                 try {
                   const r = await api<{ data: Komentar }>(`topik/${topikId}/komentar`, {
@@ -364,7 +403,7 @@ function DaftarKomentar({ topikId, onJumlah }: { topikId: string; onJumlah: (del
       ))}
       {memuat && <div className="rs-muat">Memuat komentar…</div>}
       {!memuat && cursor && <button type="button" className="rs-link" onClick={() => muat(cursor)}>Muat komentar lainnya</button>}
-      <KotakTulis kecil maks={MAKS_KOMENTAR} placeholder="Tulis komentar anonim…"
+      <KotakTulis kecil placeholder="Tulis komentar anonim…"
         onKirim={async (isi) => {
           try {
             const r = await api<{ data: Komentar }>(`topik/${topikId}/komentar`, { method: 'POST', body: JSON.stringify({ isi }) })
@@ -394,7 +433,7 @@ function KartuTopik({ t, onUbah }: { t: Topik; onUbah: (t: Topik | null) => void
   const menu = t.milik_saya
     ? [
       { label: 'Edit', icon: <Pencil size={14} />, onClick: async () => {
-        const isi = await mintaTeks('Edit topik', t.isi, MAKS_TOPIK)
+        const isi = await mintaTeks('Edit topik', t.isi, MAKS_KARAKTER)
         if (!isi) return
         try { const r = await api<{ data: Topik }>(`topik/${t.id}`, { method: 'PATCH', body: JSON.stringify({ isi }) }); onUbah(r.data) } catch (e) { gagal(e) }
       } },
@@ -451,15 +490,13 @@ function KartuTopik({ t, onUbah }: { t: Topik; onUbah: (t: Topik | null) => void
 
 function Moderasi() {
   const [data, setData] = useState<{ topik: ItemModerasi[]; komentar: ItemModerasi[] } | null>(null)
-  const [versi, setVersi] = useState(0)
-  const muat = () => setVersi((v) => v + 1)
   useEffect(() => {
     let batal = false
     api<{ data: { topik: ItemModerasi[]; komentar: ItemModerasi[] } }>('moderasi')
       .then((r) => { if (!batal) setData(r.data) })
       .catch(gagal)
     return () => { batal = true }
-  }, [versi])
+  }, [])
 
   const putuskan = async (it: ItemModerasi, status: 'tampil' | 'disembunyikan') => {
     try {
@@ -475,10 +512,6 @@ function Moderasi() {
   const semua = [...data.topik, ...data.komentar].sort((a, b) => b.jumlah_laporan - a.jumlah_laporan)
   return (
     <div className="rs-moderasi">
-      <div className="rs-catatan">
-        <ShieldCheck size={16} /> Moderator hanya melihat isi tulisan, tidak pernah melihat siapa penulisnya.
-        <button type="button" className="rs-ikon-btn" aria-label="Muat ulang" onClick={muat}><RefreshCw size={15} /></button>
-      </div>
       {semua.length === 0 && <div className="rs-kosong">Tidak ada laporan yang menunggu ditinjau.</div>}
       {semua.map((it) => (
         <article key={`${it.jenis}-${it.id}`} className="rs-kartu">
@@ -553,16 +586,8 @@ export default function RuangSuaraView({ user: _user }: { user: User }) {
   return (
     <div className="rs-halaman">
       <div className="rs-kolom">
-        <header className="rs-judul">
-          <div className="rs-judul__ikon"><Megaphone size={22} /></div>
-          <div>
-            <h1>Ruang Suara</h1>
-            <p>Sampaikan pendapat, keluhan, atau ide secara anonim.</p>
-          </div>
-        </header>
-
         <section className="rs-kartu rs-kartu--tulis">
-          <KotakTulis maks={MAKS_TOPIK} placeholder="Apa yang ingin kamu suarakan?"
+          <KotakTulis placeholder="Apa yang ingin kamu suarakan?"
             onKirim={async (isi) => {
               try {
                 const r = await api<{ data: Topik }>('topik', { method: 'POST', body: JSON.stringify({ isi }) })
@@ -573,18 +598,12 @@ export default function RuangSuaraView({ user: _user }: { user: User }) {
           <p className="rs-catatan">
             <Drama size={15} />
             Kamu tampil anonim. Nama samaranmu berbeda di setiap topik.
+            <button type="button" className="rs-ikon-btn rs-etika-btn" title="Etika bersuara"
+              aria-label="Etika bersuara" onClick={tampilkanEtika}>
+              <ShieldCheck size={17} />
+            </button>
           </p>
         </section>
-
-        <aside className="rs-aturan" aria-label="Etika menulis di Ruang Suara">
-          <div className="rs-aturan__judul"><ShieldCheck size={16} /> Etika bersuara</div>
-          <ul>
-            <li><b>Jangan menyebut nama</b>, kelas, jabatan, atau ciri yang mengarah ke orang tertentu, termasuk dirimu sendiri.</li>
-            <li><b>Gunakan bahasa yang santun.</b> Hindari kata kasar, hinaan, ejekan, dan ucapan bernuansa SARA.</li>
-            <li>Kritik perilaku atau kebijakannya, <b>bukan orangnya</b>. Sertakan usulan bila bisa.</li>
-            <li>Tulisan yang melanggar dapat dilaporkan dan <b>disembunyikan</b> oleh moderator.</li>
-          </ul>
-        </aside>
 
         <nav className="rs-tab" role="tablist">
           {(['terbaru', 'aktif'] as const).map((k) => (

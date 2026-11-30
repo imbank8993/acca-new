@@ -144,7 +144,7 @@ Gaya tulisan dan isi yang menyebut diri sendiri tetap bisa membuka identitas. Ha
 - **Hapus oleh penulis:** soft delete (`status = 'dihapus'`). Jika masih ada balasan, kontennya diganti "Komentar telah dihapus" agar utas tidak rusak.
 - **Pembatasan laju:** maksimal 5 topik/jam dan 30 komentar/10 menit per user. Penghitungnya di memori (atau Redis) dengan TTL dan **tidak** disimpan di database.
 - **Filter kata:** daftar kata terlarang dicek di server sebelum disimpan.
-- Batas panjang: topik 2.000 karakter, komentar 1.000 karakter, keduanya teks polos (di-escape saat ditampilkan).
+- Batas panjang: **250 kata** untuk topik, komentar, dan balasan (pengaman 3.000 karakter; migrasi `20261205_ruang_suara_batas_kata.sql`). Teks polos, di-escape saat ditampilkan. Enter = kirim, Shift+Enter = baris baru.
 
 ## 8. Halaman web (`apps/web/app/ruang-suara`)
 

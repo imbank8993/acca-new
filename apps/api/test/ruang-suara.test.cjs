@@ -6,6 +6,7 @@ const ts = require('typescript');
 const { PGlite } = require('@electric-sql/pglite');
 
 const MIGRASI = 'apps/api/prisma/sql/20261204_ruang_suara.sql';
+const MIGRASI_KATA = 'apps/api/prisma/sql/20261205_ruang_suara_batas_kata.sql';
 
 function muat(file, requireFn) {
   const box = { exports: {} };
@@ -43,6 +44,7 @@ async function siapkan({ halaman = ['ruang-suara'] } = {}) {
   process.env.RUANG_SUARA_SECRET = 'rahasia-uji-yang-panjangnya-lebih-dari-32-karakter';
   const db = new PGlite();
   await db.exec(fs.readFileSync(MIGRASI, 'utf8'));
+  await db.exec(fs.readFileSync(MIGRASI_KATA, 'utf8'));
   const access = { resolveUserAccess: async () => ({ pageIds: halaman }) };
   const service = new mod.RuangSuaraService(prismaDari(db), access);
   return { db, service };
@@ -207,4 +209,22 @@ test('migrasi terdaftar di deploy sebelum aplikasi dijalankan ulang', () => {
   const i = deploy.indexOf('20261204_ruang_suara.sql');
   assert.ok(i > 0);
   assert.ok(i < deploy.indexOf('docker compose up -d --no-build --remove-orphans'));
+});
+
+test('batas 250 kata berlaku untuk topik dan komentar; komentar panjang muat di kolom', async () => {
+  const { db, service } = await siapkan();
+  try {
+    const kata = (n, w = 'belajar') => Array.from({ length: n }, () => w).join(' ');
+    const t = await service.buatTopik(U(1), { isi: kata(250) });
+    await assert.rejects(service.buatTopik(U(1), { isi: kata(251) }), /250 kata/);
+    const k = await service.buatKomentar(U(2), t.id, { isi: kata(150, 'pembelajaran') });
+    assert.ok(k.isi.length > 1000, 'komentar >1000 karakter tersimpan');
+    await assert.rejects(service.buatKomentar(U(2), t.id, { isi: kata(251) }), /250 kata/);
+    await assert.rejects(service.ubahKomentar(U(2), k.id, { isi: kata(251) }), /250 kata/);
+    const sql = fs.readFileSync(MIGRASI_KATA, 'utf8');
+    await db.exec(sql);
+    await db.exec(sql);
+    const deploy = fs.readFileSync('.github/workflows/deploy.yml', 'utf8');
+    assert.ok(deploy.indexOf('20261204_ruang_suara.sql') < deploy.indexOf('20261205_ruang_suara_batas_kata.sql'));
+  } finally { await db.close(); }
 });
