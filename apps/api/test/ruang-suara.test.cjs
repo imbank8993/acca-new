@@ -9,6 +9,8 @@ const MIGRASI = 'apps/api/prisma/sql/20261204_ruang_suara.sql';
 const MIGRASI_KATA = 'apps/api/prisma/sql/20261205_ruang_suara_batas_kata.sql';
 const MIGRASI_SAYA = 'apps/api/prisma/sql/20261206_ruang_suara_topik_saya.sql';
 const MIGRASI_SEMAT = 'apps/api/prisma/sql/20261207_ruang_suara_semat.sql';
+const MIGRASI_JUMLAH_SEMAT = 'apps/api/prisma/sql/20261208_ruang_suara_jumlah_semat.sql';
+const MIGRASI_TERSEMBUNYI = 'apps/api/prisma/sql/20261209_ruang_suara_indeks_tersembunyi.sql';
 
 function muat(file, requireFn) {
   const box = { exports: {} };
@@ -49,6 +51,8 @@ async function siapkan({ halaman = ['ruang-suara'] } = {}) {
   await db.exec(fs.readFileSync(MIGRASI_KATA, 'utf8'));
   await db.exec(fs.readFileSync(MIGRASI_SAYA, 'utf8'));
   await db.exec(fs.readFileSync(MIGRASI_SEMAT, 'utf8'));
+  await db.exec(fs.readFileSync(MIGRASI_JUMLAH_SEMAT, 'utf8'));
+  await db.exec(fs.readFileSync(MIGRASI_TERSEMBUNYI, 'utf8'));
   const access = { resolveUserAccess: async () => ({ pageIds: halaman }) };
   const service = new mod.RuangSuaraService(prismaDari(db), access);
   return { db, service };
@@ -181,7 +185,7 @@ test('akses: tanpa halaman ruang-suara ditolak; tanpa secret layanan menolak', a
   } finally { await db.close(); }
 });
 
-test('pagination keyset beranda & hapus topik membersihkan seluruh datanya', async () => {
+test('pagination bernomor, pencarian & hapus topik membersihkan seluruh datanya', async () => {
   const { db, service } = await siapkan();
   try {
     const a = U(1);
@@ -190,12 +194,23 @@ test('pagination keyset beranda & hapus topik membersihkan seluruh datanya', asy
     for (let i = 0; i < 20; i++) await db.query(`INSERT INTO ruang_suara_topik (isi) VALUES ('isi ${i}')`);
     const hal1 = await service.daftarTopik(a, {});
     assert.equal(hal1.data.length, 20);
-    const hal2 = await service.daftarTopik(a, { cursor: hal1.cursor });
+    assert.equal(hal1.total, 25);
+    const hal2 = await service.daftarTopik(a, { halaman: '2' });
     assert.equal(hal2.data.length, 5);
-    assert.equal(hal2.cursor, null);
+    assert.equal(hal2.halaman, 2);
     const aktif = await service.daftarTopik(a, { urut: 'aktif' });
-    const aktif2 = await service.daftarTopik(a, { urut: 'aktif', cursor: aktif.cursor });
-    assert.equal(aktif.data.length + aktif2.data.length, 25);
+    const aktif2 = await service.daftarTopik(a, { urut: 'aktif', halaman: 2 });
+    assert.equal(new Set([...aktif.data, ...aktif2.data].map((t) => t.id)).size, 25);
+    assert.equal((await service.daftarTopik(a, { halaman: 'x' })).halaman, 1);
+
+    // Pencarian: tidak peka huruf besar, wildcard % _ diperlakukan sebagai teks biasa
+    await db.query(`INSERT INTO ruang_suara_topik (isi) VALUES ('Diskon 50% kantin'), ('nilai_akhir')`);
+    assert.deepEqual((await service.daftarTopik(a, { q: 'TOPIK' })).data.map((t) => t.isi).sort(),
+      ['topik 0', 'topik 1', 'topik 2', 'topik 3', 'topik 4']);
+    assert.equal((await service.daftarTopik(a, { q: 'TOPIK' })).total, 5);
+    assert.deepEqual((await service.daftarTopik(a, { q: '50%' })).data.map((t) => t.isi), ['Diskon 50% kantin']);
+    assert.deepEqual((await service.daftarTopik(a, { q: '_' })).data.map((t) => t.isi), ['nilai_akhir']);
+    assert.equal((await service.daftarTopik(a, { q: 'tidak-ada-yang-cocok' })).total, 0);
 
     await service.buatKomentar(a, last.id, { isi: 'hai' });
     await service.setSukaTopik(a, last.id, true);
@@ -251,9 +266,11 @@ test('Topik Saya: hanya topik milik pemanggil, berhalaman, termasuk yang disembu
     const hal1 = await service.daftarTopik(a, { urut: 'saya' });
     assert.equal(hal1.data.length, 20);
     assert.ok(hal1.data.every((t) => t.isi.startsWith('A ') && t.milik_saya));
-    const hal2 = await service.daftarTopik(a, { urut: 'saya', cursor: hal1.cursor });
+    assert.equal(hal1.total, 25);
+    const hal2 = await service.daftarTopik(a, { urut: 'saya', halaman: 2 });
     assert.equal(hal2.data.length, 5);
-    assert.equal(hal2.cursor, null);
+    assert.deepEqual((await service.daftarTopik(a, { urut: 'saya', q: 'A 1' })).data.map((t) => t.isi).sort(),
+      ['A 1', 'A 10', 'A 11', 'A 12', 'A 13', 'A 14', 'A 15', 'A 16', 'A 17', 'A 18', 'A 19']);
     assert.deepEqual([...hal1.data, ...hal2.data].map((t) => t.id).sort(), [...milikA].sort());
 
     await db.query(`UPDATE ruang_suara_topik SET status = 'disembunyikan' WHERE id = $1`, [milikA[24]]);
@@ -309,6 +326,82 @@ test('Topik Populer: urut komentar + suka, hanya 30 hari terakhir, maksimal 5, t
     await db.query(`UPDATE ruang_suara_topik SET created_at = NOW() - INTERVAL '40 days' WHERE id = $1`, [t[6].id]);
     const r = await service.daftarTopik(U(1), { urut: 'populer' });
     assert.deepEqual(r.data.map((x) => x.isi), ['topik 2', 'topik 4', 'topik 1', 'topik 5', 'topik 3']);
-    assert.equal(r.cursor, null);
+    assert.equal(r.total, 5);
+  } finally { await db.close(); }
+});
+
+test('jumlah semat per topik & angka tab Topik Saya / Disematkan', async () => {
+  const { db, service } = await siapkan();
+  try {
+    const a = U(1), b = U(2);
+    const t1 = await service.buatTopik(a, { isi: 'punya A' }); service.jejakLaju.clear();
+    const t2 = await service.buatTopik(b, { isi: 'punya B' }); service.jejakLaju.clear();
+    await service.buatTopik(a, { isi: 'punya A juga' }); service.jejakLaju.clear();
+    assert.equal((await service.setSemat(a, t2.id, true)).jumlah_semat, 1);
+    assert.equal((await service.setSemat(a, t2.id, true)).jumlah_semat, 1, 'semat ganda tidak menambah');
+    assert.equal((await service.setSemat(b, t2.id, true)).jumlah_semat, 2);
+    await service.setSemat(b, t1.id, true);
+    assert.equal((await service.detailTopik(a, t2.id)).jumlah_semat, 2);
+    assert.equal((await service.setSemat(a, t2.id, false)).jumlah_semat, 1);
+    assert.equal((await service.setSemat(a, t2.id, false)).jumlah_semat, 1, 'lepas ganda tidak mengurangi');
+
+    assert.equal(JSON.stringify((await service.infoSaya(a)).jumlah), JSON.stringify({ saya: 2, semat: 0 }));
+    assert.equal(JSON.stringify((await service.infoSaya(b)).jumlah), JSON.stringify({ saya: 1, semat: 2 }));
+    assert.equal((await service.infoSaya(a)).moderator, false);
+
+    // backfill migrasi idempoten
+    await db.query(`UPDATE ruang_suara_topik SET jumlah_semat = 0`);
+    const sql = fs.readFileSync(MIGRASI_JUMLAH_SEMAT, 'utf8');
+    await db.exec(sql); await db.exec(sql);
+    assert.equal((await service.detailTopik(a, t2.id)).jumlah_semat, 1);
+    const deploy = fs.readFileSync('.github/workflows/deploy.yml', 'utf8');
+    assert.ok(deploy.indexOf('20261207_ruang_suara_semat.sql') < deploy.indexOf('20261208_ruang_suara_jumlah_semat.sql'));
+  } finally { await db.close(); }
+});
+
+test('tab Laporan: konten tersembunyi tetap ada & bisa ditampilkan; moderator bisa hapus langsung', async () => {
+  const { db, service } = await siapkan();
+  try {
+    const mod = U(9, { caps: ['ruang_suara.moderasi'] });
+    const t = await service.buatTopik(U(1), { isi: 'topik bermasalah' }); service.jejakLaju.clear();
+    const k = await service.buatKomentar(U(2), t.id, { isi: 'komentar bermasalah' });
+    await service.lapor(U(3), { topik_id: t.id, alasan: 'kasar' });
+    await service.lapor(U(3), { komentar_id: k.id, alasan: 'spam' });
+
+    await service.putuskan(mod, 'topik', t.id, { status: 'disembunyikan' });
+    await service.putuskan(mod, 'komentar', k.id, { status: 'disembunyikan' });
+    let antrean = await service.antreanModerasi(mod);
+    assert.equal(antrean.topik.length, 1);
+    assert.equal(antrean.topik[0].status, 'disembunyikan');
+    assert.equal(antrean.topik[0].jumlah_laporan, 0, 'laporan sudah ditinjau');
+    assert.equal(antrean.komentar.length, 1);
+
+    // Laporan baru yang menunggu ditinjau berada di atas konten tersembunyi
+    const t2 = await service.buatTopik(U(4), { isi: 'laporan baru' }); service.jejakLaju.clear();
+    await service.lapor(U(5), { topik_id: t2.id, alasan: 'sara' });
+    antrean = await service.antreanModerasi(mod);
+    assert.deepEqual(antrean.topik.map((x) => x.isi), ['laporan baru', 'topik bermasalah']);
+
+    await service.putuskan(mod, 'topik', t.id, { status: 'tampil' });
+    await service.putuskan(mod, 'komentar', k.id, { status: 'tampil' });
+    antrean = await service.antreanModerasi(mod);
+    assert.deepEqual(antrean.topik.map((x) => x.isi), ['laporan baru']);
+    assert.equal(antrean.komentar.length, 0);
+    assert.equal((await service.detailTopik(U(6), t.id)).jumlah_komentar, 1, 'penghitung pulih');
+
+    // Hapus langsung oleh moderator (tanpa disembunyikan)
+    await assert.rejects(service.hapusModerator(U(6), 'topik', t2.id), /izin/);
+    await service.hapusModerator(mod, 'komentar', k.id);
+    const isi = (await db.query(`SELECT isi, status FROM ruang_suara_komentar WHERE id = $1`, [k.id])).rows[0];
+    assert.deepEqual([isi.isi, isi.status], ['[dihapus]', 'dihapus']);
+    assert.equal((await service.detailTopik(U(6), t.id)).jumlah_komentar, 0);
+    await service.hapusModerator(mod, 'topik', t2.id);
+    assert.equal((await db.query(`SELECT COUNT(*)::int n FROM ruang_suara_topik WHERE id = $1`, [t2.id])).rows[0].n, 0);
+    assert.equal((await db.query(`SELECT COUNT(*)::int n FROM ruang_suara_laporan WHERE topik_id = $1`, [t2.id])).rows[0].n, 0);
+    assert.equal((await service.antreanModerasi(mod)).topik.length, 0);
+    await assert.rejects(service.hapusModerator(mod, 'topik', t2.id), /tidak ditemukan/);
+
+    const deploy = fs.readFileSync('.github/workflows/deploy.yml', 'utf8');
+    assert.ok(deploy.indexOf('20261208_ruang_suara_jumlah_semat.sql') < deploy.indexOf('20261209_ruang_suara_indeks_tersembunyi.sql'));
   } finally { await db.close(); }
 });

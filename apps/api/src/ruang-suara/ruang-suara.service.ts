@@ -190,6 +190,7 @@ export class RuangSuaraService {
       disematkan: !!f.semat,
       jumlah_komentar: angka(r.jumlah_komentar),
       jumlah_suka: angka(r.jumlah_suka),
+      jumlah_semat: angka(r.jumlah_semat),
       created_at: iso(r.created_at),
       diedit: !!r.diedit_at,
     };
@@ -216,89 +217,88 @@ export class RuangSuaraService {
 
   // ───────────────────────── topik ─────────────────────────
 
-  async daftarTopik(user: UserRuangSuara, query: { urut?: string; cursor?: string }) {
+  /** Nomor halaman (1, 2, …) dari query; nilai tidak valid jatuh ke halaman 1. */
+  private parseHalaman(v: unknown): number {
+    const n = Number(v);
+    return Number.isInteger(n) && n >= 1 && n <= 100000 ? n : 1;
+  }
+
+  /** Kata kunci pencarian → pola ILIKE yang aman (%, _ dan \ di-escape). */
+  private polaCari(v: unknown): string | null {
+    const q = typeof v === 'string' ? v.trim().slice(0, 100) : '';
+    return q ? `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%` : null;
+  }
+
+  /**
+   * Daftar topik per tab dengan nomor halaman dan pencarian isi.
+   * Terbaru/Sedang Aktif: LIMIT/OFFSET di atas indeks parsial status = 'tampil'.
+   */
+  async daftarTopik(user: UserRuangSuara, query: { urut?: string; halaman?: unknown; q?: unknown }) {
     await this.pastikanAkses(user);
-    if (query.urut === 'saya' || query.urut === 'semat') return this.daftarTopikTerkunci(user, query.urut, query.cursor);
     if (query.urut === 'populer') return this.daftarTopikPopuler(user);
-    const aktif = query.urut === 'aktif';
-    const params: unknown[] = [];
-    let where = `t.status = 'tampil'`;
-    if (query.cursor) {
-      if (aktif) {
-        // Cursor = mikrodetik epoch + id; presisi penuh agar tidak ada topik yang terlewat.
-        const [us, id] = String(query.cursor).split('_');
-        if (!/^\d{1,20}$/.test(us || '')) throw new BadRequestException('Cursor tidak valid');
-        params.push(us, this.parseId(id, 'Cursor'));
-        where += ` AND (t.aktivitas_terakhir, t.id)
-                     < (TIMESTAMPTZ 'epoch' + $1::bigint * INTERVAL '1 microsecond', $2::bigint)`;
-      } else {
-        params.push(this.parseId(query.cursor, 'Cursor'));
-        where += ` AND t.id < $1::bigint`;
-      }
+    const halaman = this.parseHalaman(query.halaman);
+    const pola = this.polaCari(query.q);
+    if (query.urut === 'saya' || query.urut === 'semat') {
+      return this.daftarTopikTerkunci(user, query.urut, halaman, pola);
     }
-    const order = aktif ? 't.aktivitas_terakhir DESC, t.id DESC' : 't.id DESC';
+    // Kolom diurutkan lewat nama tabel: `id::text AS id` membuat `ORDER BY id`
+    // mengurutkan teks ("9" sebelum "49").
+    const order = query.urut === 'aktif'
+      ? 'ruang_suara_topik.aktivitas_terakhir DESC, ruang_suara_topik.id DESC'
+      : 'ruang_suara_topik.id DESC';
+    const where = `status = 'tampil'${pola ? ` AND isi ILIKE $1 ESCAPE '\\'` : ''}`;
+    const params = pola ? [pola] : [];
+    const [{ total }] = await this.q(this.prisma,
+      `SELECT COUNT(*)::int AS total FROM ruang_suara_topik WHERE ${where}`, ...params);
     const rows = await this.q(this.prisma,
-      `SELECT t.id::text AS id, t.isi, t.status, t.jumlah_komentar, t.jumlah_suka,
-              t.created_at, t.diedit_at,
-              (EXTRACT(EPOCH FROM t.aktivitas_terakhir) * 1000000)::bigint::text AS aktivitas_us
-         FROM ruang_suara_topik t
+      `SELECT id::text AS id, isi, status, jumlah_komentar, jumlah_suka, jumlah_semat, created_at, diedit_at
+         FROM ruang_suara_topik
         WHERE ${where}
         ORDER BY ${order}
-        LIMIT ${PER_HALAMAN_TOPIK + 1}`,
+        LIMIT ${PER_HALAMAN_TOPIK} OFFSET ${(halaman - 1) * PER_HALAMAN_TOPIK}`,
       ...params);
-    const adaLagi = rows.length > PER_HALAMAN_TOPIK;
-    const items = rows.slice(0, PER_HALAMAN_TOPIK);
-    const flags = await this.flagTopik(items.map((r) => String(r.id)), user);
-    const last = items[items.length - 1];
+    const flags = await this.flagTopik(rows.map((r) => String(r.id)), user);
     return {
-      data: items.map((r) => this.topikDto(r, flags.get(String(r.id)))),
-      cursor: adaLagi && last
-        ? (aktif ? `${last.aktivitas_us}_${last.id}` : String(last.id))
-        : null,
+      data: rows.map((r) => this.topikDto(r, flags.get(String(r.id)))),
+      halaman, per_halaman: PER_HALAMAN_TOPIK, total: angka(total),
     };
   }
 
   /**
    * Topik Saya & Disematkan. Database sengaja tidak menyimpan user_id, jadi server
-   * membaca pasangan (topik_id, kunci) per blok dari topik terbaru, lalu mencocokkan
-   * kunci dengan kunci pemanggil yang dihitung ulang (HMAC ±1 µs per baris).
+   * membaca pasangan (topik_id, kunci) dari indeks lalu mencocokkan kunci dengan
+   * kunci pemanggil yang dihitung ulang (HMAC ±1 µs per baris).
    *  - 'saya'  : peserta nomor 0 (penulis), indeks parsial idx_rs_peserta_pemilik.
    *  - 'semat' : tabel ruang_suara_semat (PK topik_id, kunci).
    * Topik yang disembunyikan moderator ikut tampil agar pemiliknya tahu.
    */
-  private async daftarTopikTerkunci(user: UserRuangSuara, sumber: 'saya' | 'semat', cursor?: string) {
-    const BLOK = 1000;
-    const dari = sumber === 'saya'
-      ? `ruang_suara_peserta WHERE nomor = 0`
-      : `ruang_suara_semat WHERE TRUE`;
-    const cocok: string[] = [];
-    let batas = cursor ? this.parseId(cursor, 'Cursor') : null;
-    while (cocok.length <= PER_HALAMAN_TOPIK) {
-      const rows = await this.q(this.prisma,
-        `SELECT topik_id::text AS id, encode(kunci, 'hex') AS k
-           FROM ${dari} ${batas ? 'AND topik_id < $1::bigint' : ''}
-          ORDER BY topik_id DESC
-          LIMIT ${BLOK}`,
-        ...(batas ? [batas] : []));
-      for (const r of rows) {
-        if (r.k === this.kunci(String(r.id), user) && cocok[cocok.length - 1] !== String(r.id)) cocok.push(String(r.id));
-        if (cocok.length > PER_HALAMAN_TOPIK) break;
-      }
-      if (rows.length < BLOK || cocok.length > PER_HALAMAN_TOPIK) break;
-      batas = String(rows[rows.length - 1].id);
-    }
-    const adaLagi = cocok.length > PER_HALAMAN_TOPIK;
-    const ids = cocok.slice(0, PER_HALAMAN_TOPIK);
-    if (!ids.length) return { data: [], cursor: null };
+  private async idTerkunci(user: UserRuangSuara, sumber: 'saya' | 'semat'): Promise<string[]> {
     const rows = await this.q(this.prisma,
-      `SELECT id::text AS id, isi, status, jumlah_komentar, jumlah_suka, created_at, diedit_at
+      `SELECT topik_id::text AS id, encode(kunci, 'hex') AS k
+         FROM ${sumber === 'saya' ? 'ruang_suara_peserta WHERE nomor = 0' : 'ruang_suara_semat'}`);
+    return rows.filter((r) => r.k === this.kunci(String(r.id), user)).map((r) => String(r.id));
+  }
+
+  private async daftarTopikTerkunci(user: UserRuangSuara, sumber: 'saya' | 'semat', halaman: number, pola: string | null) {
+    const ids = await this.idTerkunci(user, sumber);
+    const kosong = { data: [], halaman, per_halaman: PER_HALAMAN_TOPIK, total: 0 };
+    if (!ids.length) return kosong;
+    const params: unknown[] = [ids];
+    if (pola) params.push(pola);
+    const where = `id = ANY($1::bigint[]) AND status <> 'dihapus'${pola ? ` AND isi ILIKE $2 ESCAPE '\\'` : ''}`;
+    const [{ total }] = await this.q(this.prisma,
+      `SELECT COUNT(*)::int AS total FROM ruang_suara_topik WHERE ${where}`, ...params);
+    const rows = await this.q(this.prisma,
+      `SELECT id::text AS id, isi, status, jumlah_komentar, jumlah_suka, jumlah_semat, created_at, diedit_at
          FROM ruang_suara_topik
-        WHERE id = ANY($1::bigint[]) AND status <> 'dihapus'
-        ORDER BY id DESC`, ids);
-    const flags = await this.flagTopik(ids, user);
+        WHERE ${where}
+        ORDER BY ruang_suara_topik.id DESC
+        LIMIT ${PER_HALAMAN_TOPIK} OFFSET ${(halaman - 1) * PER_HALAMAN_TOPIK}`,
+      ...params);
+    const flags = await this.flagTopik(rows.map((r) => String(r.id)), user);
     return {
       data: rows.map((r) => this.topikDto(r, flags.get(String(r.id)))),
-      cursor: adaLagi ? ids[ids.length - 1] : null,
+      halaman, per_halaman: PER_HALAMAN_TOPIK, total: angka(total),
     };
   }
 
@@ -308,15 +308,15 @@ export class RuangSuaraService {
    */
   private async daftarTopikPopuler(user: UserRuangSuara) {
     const rows = await this.q(this.prisma,
-      `SELECT id::text AS id, isi, status, jumlah_komentar, jumlah_suka, created_at, diedit_at
+      `SELECT id::text AS id, isi, status, jumlah_komentar, jumlah_suka, jumlah_semat, created_at, diedit_at
          FROM ruang_suara_topik
         WHERE status = 'tampil'
           AND created_at > NOW() - INTERVAL '${HARI_POPULER} days'
           AND jumlah_komentar + jumlah_suka > 0
-        ORDER BY jumlah_komentar + jumlah_suka DESC, jumlah_komentar DESC, id DESC
+        ORDER BY jumlah_komentar + jumlah_suka DESC, jumlah_komentar DESC, ruang_suara_topik.id DESC
         LIMIT ${JUMLAH_POPULER}`);
     const flags = await this.flagTopik(rows.map((r) => String(r.id)), user);
-    return { data: rows.map((r) => this.topikDto(r, flags.get(String(r.id)))), cursor: null };
+    return { data: rows.map((r) => this.topikDto(r, flags.get(String(r.id)))), halaman: 1, per_halaman: JUMLAH_POPULER, total: rows.length };
   }
 
   /** Penanda milik_saya, sudah_suka & disematkan untuk banyak topik dalam SATU query. */
@@ -342,7 +342,7 @@ export class RuangSuaraService {
     await this.pastikanAkses(user);
     const id = this.parseId(idRaw, 'ID topik');
     const [row] = await this.q(this.prisma,
-      `SELECT id::text AS id, isi, status, jumlah_komentar, jumlah_suka, created_at, diedit_at
+      `SELECT id::text AS id, isi, status, jumlah_komentar, jumlah_suka, jumlah_semat, created_at, diedit_at
          FROM ruang_suara_topik WHERE id = $1::bigint`, id);
     if (!row || (row.status !== 'tampil' && !this.isModerator(user))) {
       throw new NotFoundException('Topik tidak ditemukan');
@@ -358,7 +358,7 @@ export class RuangSuaraService {
     const row = await this.prisma.$transaction(async (tx) => {
       const [t] = await this.q(tx,
         `INSERT INTO ruang_suara_topik (isi) VALUES ($1)
-         RETURNING id::text AS id, isi, status, jumlah_komentar, jumlah_suka, created_at, diedit_at`, isi);
+         RETURNING id::text AS id, isi, status, jumlah_komentar, jumlah_suka, jumlah_semat, created_at, diedit_at`, isi);
       await this.q(tx,
         `INSERT INTO ruang_suara_peserta (topik_id, kunci, nomor) VALUES ($1::bigint, decode($2, 'hex'), 0)`,
         t.id, this.kunci(t.id, user));
@@ -380,7 +380,7 @@ export class RuangSuaraService {
     const [row] = await this.q(this.prisma,
       `UPDATE ruang_suara_topik SET isi = $2, diedit_at = NOW()
         WHERE id = $1::bigint AND status = 'tampil'
-        RETURNING id::text AS id, isi, status, jumlah_komentar, jumlah_suka, created_at, diedit_at`, id, isi);
+        RETURNING id::text AS id, isi, status, jumlah_komentar, jumlah_suka, jumlah_semat, created_at, diedit_at`, id, isi);
     if (!row) throw new NotFoundException('Topik tidak ditemukan atau sedang disembunyikan');
     const flags = await this.flagTopik([id], user);
     return this.topikDto(row, flags.get(id));
@@ -391,12 +391,18 @@ export class RuangSuaraService {
     await this.pastikanAkses(user);
     const id = this.parseId(idRaw, 'ID topik');
     await this.pastikanPemilikTopik(this.prisma, id, user);
+    await this.hapusTopikPermanen(id);
+    return { id };
+  }
+
+  /** Hapus permanen topik beserta peserta, komentar, suka, semat, dan laporannya. */
+  private async hapusTopikPermanen(id: string) {
     await this.prisma.$transaction(async (tx) => {
       await this.q(tx, `DELETE FROM ruang_suara_suka WHERE topik_id = $1::bigint`, id);
       await this.q(tx, `DELETE FROM ruang_suara_laporan WHERE topik_id = $1::bigint`, id);
-      await this.q(tx, `DELETE FROM ruang_suara_topik WHERE id = $1::bigint`, id);
+      const hapus = await this.q(tx, `DELETE FROM ruang_suara_topik WHERE id = $1::bigint RETURNING id`, id);
+      if (!hapus.length) throw new NotFoundException('Topik tidak ditemukan');
     });
-    return { id };
   }
 
   // ───────────────────────── komentar ─────────────────────────
@@ -606,6 +612,15 @@ export class RuangSuaraService {
     await this.pastikanAkses(user);
     const awal = await this.ambilKomentar(this.prisma, idRaw);
     await this.pastikanPemilikKomentar(this.prisma, awal, user);
+    await this.hapusKomentarInti(awal);
+    return { id: String(awal.id) };
+  }
+
+  /**
+   * Soft delete: isi ditimpa supaya teks aslinya benar-benar hilang, utas balasan
+   * tetap utuh. Dipakai penulis (hapusKomentar) dan moderator (hapusModerator).
+   */
+  private async hapusKomentarInti(awal: any) {
     await this.prisma.$transaction(async (tx) => {
       await this.q(tx, `SELECT id FROM ruang_suara_topik WHERE id = $1::bigint FOR UPDATE`, awal.topik_id);
       const k = await this.ambilKomentar(tx, awal.id);
@@ -619,7 +634,6 @@ export class RuangSuaraService {
         `DELETE FROM ruang_suara_laporan WHERE topik_id = $1::bigint AND komentar_id = $2::bigint`, k.topik_id, k.id);
       if (k.status === 'tampil') await this.geserPenghitung(tx, k, -1);
     });
-    return { id: String(awal.id) };
   }
 
   // ───────────────────────── semat ─────────────────────────
@@ -629,18 +643,35 @@ export class RuangSuaraService {
     await this.pastikanAkses(user);
     const topikId = this.parseId(idRaw, 'ID topik');
     const kunci = this.kunci(topikId, user);
-    if (semat) {
-      const [t] = await this.q(this.prisma,
-        `SELECT status FROM ruang_suara_topik WHERE id = $1::bigint`, topikId);
-      if (!t || t.status !== 'tampil') throw new NotFoundException('Topik tidak ditemukan');
-      await this.q(this.prisma,
-        `INSERT INTO ruang_suara_semat (topik_id, kunci) VALUES ($1::bigint, decode($2, 'hex'))
-         ON CONFLICT DO NOTHING`, topikId, kunci);
-    } else {
-      await this.q(this.prisma,
-        `DELETE FROM ruang_suara_semat WHERE topik_id = $1::bigint AND kunci = decode($2, 'hex')`, topikId, kunci);
-    }
-    return { disematkan: semat };
+    return this.prisma.$transaction(async (tx) => {
+      const [t] = await this.q(tx,
+        `SELECT status FROM ruang_suara_topik WHERE id = $1::bigint FOR UPDATE`, topikId);
+      if (!t || (semat && t.status !== 'tampil')) throw new NotFoundException('Topik tidak ditemukan');
+      const berubah = semat
+        ? await this.q(tx,
+          `INSERT INTO ruang_suara_semat (topik_id, kunci) VALUES ($1::bigint, decode($2, 'hex'))
+           ON CONFLICT DO NOTHING RETURNING 1 AS ok`, topikId, kunci)
+        : await this.q(tx,
+          `DELETE FROM ruang_suara_semat WHERE topik_id = $1::bigint AND kunci = decode($2, 'hex')
+           RETURNING 1 AS ok`, topikId, kunci);
+      const [row] = berubah.length
+        ? await this.q(tx,
+          `UPDATE ruang_suara_topik SET jumlah_semat = GREATEST(jumlah_semat + $2::int, 0)
+            WHERE id = $1::bigint RETURNING jumlah_semat`, topikId, semat ? 1 : -1)
+        : await this.q(tx, `SELECT jumlah_semat FROM ruang_suara_topik WHERE id = $1::bigint`, topikId);
+      return { disematkan: semat, jumlah_semat: angka(row.jumlah_semat) };
+    });
+  }
+
+  /**
+   * Info untuk kepala halaman: status moderator + angka di tab Topik Saya &
+   * Disematkan. Pemilik tidak disimpan, jadi kunci dicocokkan per baris dari
+   * indeks (idx_rs_peserta_pemilik & PK semat); ±1 µs HMAC per baris.
+   */
+  async infoSaya(user: UserRuangSuara) {
+    await this.pastikanAkses(user);
+    const [saya, semat] = await Promise.all([this.idTerkunci(user, 'saya'), this.idTerkunci(user, 'semat')]);
+    return { moderator: this.isModerator(user), jumlah: { saya: saya.length, semat: semat.length } };
   }
 
   // ───────────────────────── suka ─────────────────────────
@@ -744,7 +775,11 @@ export class RuangSuaraService {
     if (!this.isModerator(user)) throw new ForbiddenException('Anda tidak memiliki izin moderasi Ruang Suara');
   }
 
-  /** Antrean konten yang dilaporkan. Moderator melihat isi, tidak pernah melihat penulis. */
+  /**
+   * Antrean tab Laporan. Moderator melihat isi, tidak pernah melihat penulis.
+   * Berisi konten yang masih punya laporan (menunggu ditinjau) DAN konten yang
+   * sedang disembunyikan, supaya sewaktu-waktu bisa ditampilkan kembali.
+   */
   async antreanModerasi(user: UserRuangSuara) {
     this.pastikanModerator(user);
     const topik = await this.q(this.prisma,
@@ -753,16 +788,16 @@ export class RuangSuaraService {
                           FROM (SELECT alasan, COUNT(*)::int AS n FROM ruang_suara_laporan l
                                  WHERE l.topik_id = t.id AND l.komentar_id = 0 GROUP BY alasan) a), '[]') AS alasan
          FROM ruang_suara_topik t
-        WHERE t.jumlah_laporan > 0
-        ORDER BY t.jumlah_laporan DESC, t.id DESC LIMIT 100`);
+        WHERE t.jumlah_laporan > 0 OR t.status = 'disembunyikan'
+        ORDER BY (t.jumlah_laporan > 0) DESC, t.jumlah_laporan DESC, t.id DESC LIMIT 200`);
     const komentar = await this.q(this.prisma,
       `SELECT k.id::text AS id, k.topik_id::text AS topik_id, k.nomor, k.isi, k.status, k.jumlah_laporan, k.created_at,
               COALESCE((SELECT json_agg(json_build_object('alasan', a.alasan, 'jumlah', a.n))
                           FROM (SELECT alasan, COUNT(*)::int AS n FROM ruang_suara_laporan l
                                  WHERE l.topik_id = k.topik_id AND l.komentar_id = k.id GROUP BY alasan) a), '[]') AS alasan
          FROM ruang_suara_komentar k
-        WHERE k.jumlah_laporan > 0
-        ORDER BY k.jumlah_laporan DESC, k.id DESC LIMIT 100`);
+        WHERE k.jumlah_laporan > 0 OR k.status = 'disembunyikan'
+        ORDER BY (k.jumlah_laporan > 0) DESC, k.jumlah_laporan DESC, k.id DESC LIMIT 200`);
     const alasan = (v: unknown) => (typeof v === 'string' ? JSON.parse(v) : v) || [];
     return {
       topik: topik.map((r) => ({
@@ -776,6 +811,24 @@ export class RuangSuaraService {
         alasan: alasan(r.alasan), created_at: iso(r.created_at),
       })),
     };
+  }
+
+  /**
+   * Moderator menghapus langsung, tanpa perlu disembunyikan dulu.
+   * Topik: dihapus permanen beserta seluruh isinya. Komentar: isinya ditimpa
+   * ("Komentar telah dihapus"), balasan di bawahnya tetap ada.
+   */
+  async hapusModerator(user: UserRuangSuara, jenis: string, idRaw: unknown) {
+    this.pastikanModerator(user);
+    const id = this.parseId(idRaw);
+    if (jenis === 'topik') {
+      await this.hapusTopikPermanen(id);
+    } else if (jenis === 'komentar') {
+      await this.hapusKomentarInti(await this.ambilKomentar(this.prisma, id));
+    } else {
+      throw new NotFoundException();
+    }
+    return { id, dihapus: true };
   }
 
   /**

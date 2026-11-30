@@ -3,10 +3,14 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import Swal from 'sweetalert2'
 import {
-  Heart, MessageCircle, MoreHorizontal, Send, ShieldCheck, Flag, Pencil, Trash2, Pin, PinOff, Flame,
+  Heart, MessageCircle, MoreHorizontal, Send, ShieldCheck, Flag, Pencil, Trash2, Pin, PinOff, Flame, Search, X,
   EyeOff, Eye, Drama,
 } from 'lucide-react'
 import type { User } from '@/lib/types'
+import Pagination from '@/components/ui/Pagination'
+import Button from '@/components/ui/Button'
+import { InlineSelect } from '@/components/ui/InlineSelect'
+import { Modal, ModalBody, ModalFooter } from '@/components/ui/Modal'
 import './ruang-suara.css'
 
 // ───────────────────────── tipe ─────────────────────────
@@ -24,6 +28,7 @@ interface Topik {
   disematkan: boolean
   jumlah_komentar: number
   jumlah_suka: number
+  jumlah_semat: number
   created_at: string
   diedit: boolean
 }
@@ -121,40 +126,87 @@ async function konfirmasi(judul: string, teks: string): Promise<boolean> {
   return r.isConfirmed
 }
 
-async function laporkan(target: { topik_id?: string; komentar_id?: string }) {
-  const { value, isConfirmed } = await Swal.fire({
-    title: 'Laporkan tulisan',
-    text: 'Laporan bersifat anonim. Tulisan otomatis disembunyikan bila banyak yang melaporkan.',
-    input: 'select',
-    inputOptions: LABEL_ALASAN,
-    inputPlaceholder: 'Pilih alasan',
-    showCancelButton: true,
-    confirmButtonText: 'Laporkan',
-    cancelButtonText: 'Batal',
-    inputValidator: (v) => (!v ? 'Pilih salah satu alasan' : undefined),
+type TargetLaporan = { topik_id?: string; komentar_id?: string }
+type HasilLaporan = { baru: boolean; disembunyikan: boolean } | null
+
+/**
+ * Laporan memakai modal React (Modal + InlineSelect proyek), bukan <select> bawaan
+ * SweetAlert. `laporkan()` tetap berupa Promise agar pemanggilnya tidak berubah;
+ * modalnya dipasang sekali oleh <ModalLaporan /> di halaman utama.
+ */
+let bukaModalLaporan: ((target: TargetLaporan, selesai: (h: HasilLaporan) => void) => void) | null = null
+
+function laporkan(target: TargetLaporan): Promise<HasilLaporan> {
+  return new Promise((selesai) => {
+    if (bukaModalLaporan) bukaModalLaporan(target, selesai)
+    else selesai(null)
   })
-  if (!isConfirmed) return null
-  try {
-    const r = await api<{ data: { baru: boolean; disembunyikan: boolean } }>('laporan', {
-      method: 'POST', body: JSON.stringify({ ...target, alasan: value }),
-    })
-    Swal.fire({
-      icon: 'success', timer: 1800, showConfirmButton: false,
-      title: r.data.baru ? 'Terima kasih, laporan terkirim' : 'Anda sudah melaporkan tulisan ini',
-    })
-    return r.data
-  } catch (e) { gagal(e); return null }
+}
+
+function ModalLaporan() {
+  const [aktif, setAktif] = useState<{ target: TargetLaporan; selesai: (h: HasilLaporan) => void } | null>(null)
+  const [alasan, setAlasan] = useState('')
+  const [kirim, setKirim] = useState(false)
+
+  useEffect(() => {
+    bukaModalLaporan = (target, selesai) => { setAlasan(''); setAktif({ target, selesai }) }
+    return () => { bukaModalLaporan = null }
+  }, [])
+
+  if (!aktif) return null
+
+  const tutup = (hasil: HasilLaporan) => {
+    aktif.selesai(hasil)
+    setAktif(null)
+  }
+
+  const submit = async () => {
+    if (!alasan || kirim) return
+    setKirim(true)
+    try {
+      const r = await api<{ data: { baru: boolean; disembunyikan: boolean } }>('laporan', {
+        method: 'POST', body: JSON.stringify({ ...aktif.target, alasan }),
+      })
+      tutup(r.data)
+      Swal.fire({
+        icon: 'success', timer: 1800, showConfirmButton: false,
+        title: r.data.baru ? 'Terima kasih, laporan terkirim' : 'Anda sudah melaporkan tulisan ini',
+      })
+    } catch (e) {
+      gagal(e)
+    } finally { setKirim(false) }
+  }
+
+  return (
+    <Modal open size="sm" icon="flag" title="Laporkan tulisan"
+      subtitle={aktif.target.komentar_id ? 'Komentar' : 'Topik'} onClose={() => tutup(null)}>
+      <ModalBody>
+        <p className="rs-laporan__info">
+          Laporan bersifat anonim. Tulisan otomatis disembunyikan bila banyak yang melaporkan.
+        </p>
+        <span className="rs-laporan__label">Alasan</span>
+        <InlineSelect value={alasan} onChange={setAlasan} minWidth="100%" height="40px" title="Alasan laporan"
+          options={[{ value: '', label: 'Pilih alasan…', disabled: true },
+            ...Object.entries(LABEL_ALASAN).map(([value, label]) => ({ value, label }))]} />
+      </ModalBody>
+      <ModalFooter>
+        <Button type="button" variant="cancel" onClick={() => tutup(null)}>Batal</Button>
+        <Button type="button" variant="danger" onClick={submit} disabled={!alasan || kirim}>
+          {kirim ? 'Mengirim…' : 'Laporkan'}
+        </Button>
+      </ModalFooter>
+    </Modal>
+  )
 }
 
 function tampilkanEtika() {
   Swal.fire({
     title: 'Etika bersuara',
-    html: `<ul class="rs-etika-daftar">
-      <li><b>Jangan menyebut nama</b>, kelas, jabatan, atau ciri yang mengarah ke orang tertentu, termasuk dirimu sendiri.</li>
+    html: `<ol class="rs-etika-daftar">
+      <li><b>Jangan menyebut identitas.</b> Hindari nama, kelas, jabatan, atau ciri yang mengarah ke orang tertentu, termasuk dirimu sendiri.</li>
       <li><b>Gunakan bahasa yang santun.</b> Hindari kata kasar, hinaan, ejekan, dan ucapan bernuansa SARA.</li>
-      <li>Kritik perilaku atau kebijakannya, <b>bukan orangnya</b>. Sertakan usulan bila bisa.</li>
-      <li>Tulisan yang melanggar dapat dilaporkan dan <b>disembunyikan</b> oleh moderator.</li>
-    </ul>`,
+      <li><b>Kritik kebijakannya, bukan orangnya.</b> Sampaikan masalahnya dengan jelas dan sertakan usulan bila bisa.</li>
+    </ol>`,
     confirmButtonText: 'Saya mengerti',
   })
 }
@@ -300,7 +352,6 @@ function ItemKomentar({ k, onUbah, onBalas }: {
         <div className="rs-komentar__gelembung">
           <div className="rs-komentar__kepala">
             <span className="rs-nama">{k.alias.nama}</span>
-            {k.penulis_topik && <span className="rs-lencana">Penulis</span>}
             {k.milik_saya && <span className="rs-lencana rs-lencana--saya">Kamu</span>}
           </div>
           <p className="rs-isi">{k.isi}</p>
@@ -433,7 +484,7 @@ function KartuTopik({ t, onUbah }: { t: Topik; onUbah: (t: Topik | null) => void
 
   const semat = async () => {
     try {
-      const r = await api<{ data: { disematkan: boolean } }>(
+      const r = await api<{ data: { disematkan: boolean; jumlah_semat: number } }>(
         `topik/${t.id}/semat`, { method: t.disematkan ? 'DELETE' : 'PUT' })
       onUbah({ ...t, ...r.data })
     } catch (e) { gagal(e) }
@@ -475,23 +526,21 @@ function KartuTopik({ t, onUbah }: { t: Topik; onUbah: (t: Topik | null) => void
       </header>
       <p className="rs-isi rs-isi--topik">{panjang ? t.isi : `${t.isi.slice(0, 400)}…`}</p>
       {!panjang && <button type="button" className="rs-link" onClick={() => setPanjang(true)}>Lihat selengkapnya</button>}
-      {(t.jumlah_suka > 0 || t.jumlah_komentar > 0) && (
-        <div className="rs-kartu__statistik">
-          <span>{t.jumlah_suka > 0 && <><Heart size={13} className="rs-hati-kecil" /> {t.jumlah_suka}</>}</span>
-          <button type="button" className="rs-link" onClick={() => setBukaKomentar((v) => !v)}>
-            {t.jumlah_komentar > 0 ? `${t.jumlah_komentar} komentar` : ''}
-          </button>
-        </div>
-      )}
       {t.status === 'tampil' && <div className="rs-kartu__aksi">
-        <button type="button" className={t.sudah_suka ? 'rs-aktif' : ''} onClick={suka}>
+        <button type="button" className={t.sudah_suka ? 'rs-aktif' : ''} onClick={suka}
+          aria-label={`Suka (${t.jumlah_suka})`}>
+          <span className="rs-angka">{t.jumlah_suka}</span>
           <Heart size={17} fill={t.sudah_suka ? 'currentColor' : 'none'} /> Suka
         </button>
-        <button type="button" onClick={() => setBukaKomentar((v) => !v)}>
+        <button type="button" onClick={() => setBukaKomentar((v) => !v)} aria-expanded={bukaKomentar}
+          aria-label={`Komentar (${t.jumlah_komentar})`}>
+          <span className="rs-angka">{t.jumlah_komentar}</span>
           <MessageCircle size={17} /> Komentar
         </button>
         <button type="button" className={t.disematkan ? 'rs-aktif-semat' : ''} onClick={semat}
-          aria-pressed={t.disematkan} title={t.disematkan ? 'Lepas semat' : 'Sematkan topik ini'}>
+          aria-pressed={t.disematkan} title={t.disematkan ? 'Lepas semat' : 'Sematkan topik ini'}
+          aria-label={`${t.disematkan ? 'Disematkan' : 'Sematkan'} (${t.jumlah_semat} orang menyematkan)`}>
+          <span className="rs-angka">{t.jumlah_semat}</span>
           <Pin size={17} fill={t.disematkan ? 'currentColor' : 'none'} /> {t.disematkan ? 'Disematkan' : 'Sematkan'}
         </button>
       </div>}
@@ -515,49 +564,91 @@ function Moderasi() {
     return () => { batal = true }
   }, [])
 
+  const ganti = (it: ItemModerasi, baru: ItemModerasi | null) => setData((d) => d && {
+    topik: it.jenis === 'topik' ? d.topik.flatMap((x) => (x.id === it.id ? (baru ? [baru] : []) : [x])) : d.topik,
+    komentar: it.jenis === 'komentar' ? d.komentar.flatMap((x) => (x.id === it.id ? (baru ? [baru] : []) : [x])) : d.komentar,
+  })
+
+  // Tampilkan → keluar dari tab. Sembunyikan → tetap di tab, pindah ke bagian "Disembunyikan".
   const putuskan = async (it: ItemModerasi, status: 'tampil' | 'disembunyikan') => {
     try {
       await api(`moderasi/${it.jenis}/${it.id}`, { method: 'PATCH', body: JSON.stringify({ status }) })
-      setData((d) => d && {
-        topik: d.topik.filter((x) => !(it.jenis === 'topik' && x.id === it.id)),
-        komentar: d.komentar.filter((x) => !(it.jenis === 'komentar' && x.id === it.id)),
-      })
+      ganti(it, status === 'tampil' ? null : { ...it, status, jumlah_laporan: 0, alasan: [] })
+    } catch (e) { gagal(e) }
+  }
+
+  const hapus = async (it: ItemModerasi) => {
+    const pesan = it.jenis === 'topik'
+      ? 'Topik beserta seluruh komentarnya akan dihapus permanen dan tidak bisa dikembalikan.'
+      : 'Isi komentar akan dihapus permanen. Balasan di bawahnya tetap ada.'
+    if (!(await konfirmasi(it.jenis === 'topik' ? 'Hapus topik ini?' : 'Hapus komentar ini?', pesan))) return
+    try {
+      await api(`moderasi/${it.jenis}/${it.id}`, { method: 'DELETE' })
+      ganti(it, null)
     } catch (e) { gagal(e) }
   }
 
   if (!data) return <div className="rs-muat">Memuat antrean…</div>
-  const semua = [...data.topik, ...data.komentar].sort((a, b) => b.jumlah_laporan - a.jumlah_laporan)
+  const semua = [...data.topik, ...data.komentar]
+  const menunggu = semua.filter((x) => x.jumlah_laporan > 0).sort((a, b) => b.jumlah_laporan - a.jumlah_laporan)
+  const tersembunyi = semua.filter((x) => x.jumlah_laporan === 0 && x.status === 'disembunyikan')
+    .sort((a, b) => b.created_at.localeCompare(a.created_at))
+
+  const kartu = (it: ItemModerasi) => (
+    <article key={`${it.jenis}-${it.id}`} className={`rs-kartu${it.status === 'disembunyikan' ? ' rs-kartu--tersembunyi' : ''}`}>
+      <header className="rs-kartu__kepala">
+        <Avatar alias={it.alias} />
+        <div className="rs-kartu__identitas">
+          <span className="rs-nama">{it.alias.nama} <span className="rs-lencana">{it.jenis}</span>
+            {it.status === 'disembunyikan' && (
+              <span className="rs-lencana rs-lencana--bahaya">
+                {it.jumlah_laporan > 0 ? 'tersembunyi otomatis' : 'disembunyikan'}
+              </span>
+            )}
+          </span>
+          <span className="rs-waktu">
+            {waktuRelatif(it.created_at)}{it.jumlah_laporan > 0 ? ` · ${it.jumlah_laporan} laporan` : ''}
+          </span>
+        </div>
+      </header>
+      <p className="rs-isi rs-isi--topik">{it.isi}</p>
+      {it.alasan.length > 0 && (
+        <div className="rs-alasan">
+          {it.alasan.map((a) => <span key={a.alasan} className="rs-chip">{LABEL_ALASAN[a.alasan] || a.alasan} · {a.jumlah}</span>)}
+        </div>
+      )}
+      <div className="rs-kartu__aksi">
+        <button type="button" onClick={() => putuskan(it, 'tampil')}><Eye size={16} /> Tampilkan</button>
+        {(it.status !== 'disembunyikan' || it.jumlah_laporan > 0) && (
+          <button type="button" onClick={() => putuskan(it, 'disembunyikan')}><EyeOff size={16} /> Sembunyikan</button>
+        )}
+        <button type="button" className="rs-bahaya" onClick={() => hapus(it)}><Trash2 size={16} /> Hapus</button>
+      </div>
+    </article>
+  )
+
   return (
     <div className="rs-moderasi">
-      {semua.length === 0 && <div className="rs-kosong">Tidak ada laporan yang menunggu ditinjau.</div>}
-      {semua.map((it) => (
-        <article key={`${it.jenis}-${it.id}`} className="rs-kartu">
-          <header className="rs-kartu__kepala">
-            <Avatar alias={it.alias} />
-            <div className="rs-kartu__identitas">
-              <span className="rs-nama">{it.alias.nama} <span className="rs-lencana">{it.jenis}</span>
-                {it.status === 'disembunyikan' && <span className="rs-lencana rs-lencana--bahaya">tersembunyi otomatis</span>}
-              </span>
-              <span className="rs-waktu">{waktuRelatif(it.created_at)} · {it.jumlah_laporan} laporan</span>
-            </div>
-          </header>
-          <p className="rs-isi rs-isi--topik">{it.isi}</p>
-          <div className="rs-alasan">
-            {it.alasan.map((a) => <span key={a.alasan} className="rs-chip">{LABEL_ALASAN[a.alasan] || a.alasan} · {a.jumlah}</span>)}
-          </div>
-          <div className="rs-kartu__aksi">
-            <button type="button" onClick={() => putuskan(it, 'tampil')}><Eye size={16} /> Tampilkan</button>
-            <button type="button" className="rs-bahaya" onClick={() => putuskan(it, 'disembunyikan')}><EyeOff size={16} /> Sembunyikan</button>
-          </div>
-        </article>
-      ))}
+      <h3 className="rs-moderasi__judul">Menunggu ditinjau <span>{menunggu.length}</span></h3>
+      {menunggu.length === 0
+        ? <div className="rs-kosong">Tidak ada laporan yang menunggu ditinjau.</div>
+        : menunggu.map(kartu)}
+      {tersembunyi.length > 0 && (
+        <>
+          <h3 className="rs-moderasi__judul">Disembunyikan <span>{tersembunyi.length}</span></h3>
+          {tersembunyi.map(kartu)}
+        </>
+      )}
     </div>
   )
 }
 
 // ───────────────────────── topik populer (panel 40%) ─────────────────────────
 
-function PanelPopuler({ versi }: { versi: number }) {
+function PanelPopuler({ versi, onUbah }: {
+  versi: number
+  onUbah?: (lama: Topik | undefined, baru: Topik | null) => void
+}) {
   const [data, setData] = useState<Topik[] | null>(null)
   const [terbuka, setTerbuka] = useState<string | null>(null)
 
@@ -569,8 +660,10 @@ function PanelPopuler({ versi }: { versi: number }) {
     return () => { batal = true }
   }, [versi])
 
-  const ubah = (id: string) => (baru: Topik | null) =>
+  const ubah = (id: string) => (baru: Topik | null) => {
+    onUbah?.(data?.find((t) => t.id === id), baru)
     setData((x) => x && (baru ? x.map((t) => (t.id === id ? baru : t)) : x.filter((t) => t.id !== id)))
+  }
 
   return (
     <aside className="rs-populer" aria-label="Topik populer">
@@ -615,54 +708,86 @@ const LABEL_TAB: Record<Urut, string> = {
   terbaru: 'Terbaru', aktif: 'Sedang Aktif', saya: 'Topik Saya', semat: 'Disematkan',
 }
 
+/** Apakah perubahan topik memengaruhi angka di tab (semat berubah / topik dihapus)? */
+const ubahAngkaTab = (lama: Topik | undefined, baru: Topik | null) =>
+  !baru || (lama ? lama.disematkan !== baru.disematkan : true)
+
 export default function RuangSuaraView({ user: _user }: { user: User }) {
   const [tab, setTab] = useState<Urut>('terbaru')
   const [moderator, setModerator] = useState(false)
+  const [jumlahTab, setJumlahTab] = useState<{ saya: number; semat: number } | null>(null)
+  const [versiInfo, setVersiInfo] = useState(0)
   // Tab Laporan: antrean laporan, hanya tampil untuk moderator.
   const [modeModerasi, setModeModerasi] = useState(false)
   const [versiPopuler, setVersiPopuler] = useState(0)
   const [topik, setTopik] = useState<Topik[]>([])
-  const [cursor, setCursor] = useState<string | null>(null)
+  const [halaman, setHalaman] = useState(1)
+  const [total, setTotal] = useState(0)
+  const [perHalaman, setPerHalaman] = useState(20)
+  const [cari, setCari] = useState('')
+  const [kataKunci, setKataKunci] = useState('')
   const [memuat, setMemuat] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const sentinel = useRef<HTMLDivElement>(null)
+  const atasDaftar = useRef<HTMLDivElement>(null)
 
+  // Status moderator + angka di tab Topik Saya & Disematkan.
   useEffect(() => {
-    api<{ data: { moderator: boolean } }>('saya').then((r) => setModerator(r.data.moderator)).catch(() => {})
-  }, [])
+    let batal = false
+    api<{ data: { moderator: boolean; jumlah: { saya: number; semat: number } } }>('saya')
+      .then((r) => { if (!batal) { setModerator(r.data.moderator); setJumlahTab(r.data.jumlah) } })
+      .catch(() => {})
+    return () => { batal = true }
+  }, [versiInfo])
 
-  const muat = useCallback(async (urut: Urut, after: string | null) => {
+  // Pencarian menunggu 400 ms setelah berhenti mengetik, lalu kembali ke halaman 1.
+  useEffect(() => {
+    const t = setTimeout(() => { setKataKunci(cari.trim()); setHalaman(1) }, 400)
+    return () => clearTimeout(t)
+  }, [cari])
+
+  const muat = useCallback(async (urut: Urut, hal: number, q: string) => {
     setMemuat(true)
     setError(null)
     try {
-      const q = new URLSearchParams({ urut })
-      if (after) q.set('cursor', after)
-      const r = await api<{ data: Topik[]; cursor: string | null }>(`topik?${q}`)
-      setTopik((x) => (after ? [...x, ...r.data.filter((t) => !x.some((y) => y.id === t.id))] : r.data))
-      setCursor(r.cursor)
+      const p = new URLSearchParams({ urut, halaman: String(hal) })
+      if (q) p.set('q', q)
+      const r = await api<{ data: Topik[]; total: number; per_halaman: number }>(`topik?${p}`)
+      setTopik(r.data)
+      setTotal(r.total)
+      setPerHalaman(r.per_halaman)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Gagal memuat Ruang Suara')
     } finally { setMemuat(false) }
   }, [])
 
-  useEffect(() => { if (!modeModerasi) muat(tab, null) }, [tab, modeModerasi, muat])
+  useEffect(() => { if (!modeModerasi) muat(tab, halaman, kataKunci) }, [tab, halaman, kataKunci, modeModerasi, muat])
 
-  // Gulir tak terbatas
-  useEffect(() => {
-    const el = sentinel.current
-    if (!el || !cursor || modeModerasi) return
-    const obs = new IntersectionObserver((entries) => {
-      if (entries[0].isIntersecting && !memuat) muat(tab, cursor)
-    }, { rootMargin: '400px' })
-    obs.observe(el)
-    return () => obs.disconnect()
-  }, [cursor, memuat, tab, modeModerasi, muat])
+  const gantiHalaman = (h: number) => {
+    setHalaman(h)
+    atasDaftar.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
 
   // Di tab Disematkan, topik yang dilepas semat langsung keluar dari daftar.
-  const ubahTopik = (id: string) => (baru: Topik | null) =>
+  const ubahTopik = (id: string) => (baru: Topik | null) => {
+    const lama = topik.find((t) => t.id === id)
+    if (ubahAngkaTab(lama, baru)) setVersiInfo((v) => v + 1)
+    if (!baru) setTotal((n) => Math.max(0, n - 1))
     setTopik((x) => (baru && !(tab === 'semat' && !baru.disematkan)
       ? x.map((t) => (t.id === id ? baru : t))
       : x.filter((t) => t.id !== id)))
+  }
+
+  const labelTab = (k: Urut) => {
+    const n = k === 'saya' ? jumlahTab?.saya : k === 'semat' ? jumlahTab?.semat : undefined
+    return (
+      <>
+        {LABEL_TAB[k]}
+        {n !== undefined && <span className="rs-tab__angka">{n}</span>}
+      </>
+    )
+  }
+
+  const totalHalaman = Math.max(1, Math.ceil(total / perHalaman))
 
   return (
     <div className="rs-halaman">
@@ -673,8 +798,12 @@ export default function RuangSuaraView({ user: _user }: { user: User }) {
             onKirim={async (isi) => {
               try {
                 const r = await api<{ data: Topik }>('topik', { method: 'POST', body: JSON.stringify({ isi }) })
-                if (!modeModerasi && tab !== 'semat') setTopik((x) => [r.data, ...x])
+                if (!modeModerasi && tab !== 'semat' && halaman === 1 && !kataKunci) {
+                  setTopik((x) => [r.data, ...x].slice(0, perHalaman))
+                  setTotal((n) => n + 1)
+                }
                 setVersiPopuler((v) => v + 1)
+                setVersiInfo((v) => v + 1)
                 return true
               } catch (e) { gagal(e); return false }
             }} />
@@ -692,8 +821,11 @@ export default function RuangSuaraView({ user: _user }: { user: User }) {
           {(Object.keys(LABEL_TAB) as Urut[]).map((k) => (
             <button key={k} type="button" role="tab" aria-selected={!modeModerasi && tab === k}
               className={!modeModerasi && tab === k ? 'rs-tab--aktif' : ''}
-              onClick={() => { setModeModerasi(false); setTab(k); setVersiPopuler((v) => v + 1) }}>
-              {LABEL_TAB[k]}
+              onClick={() => {
+                setModeModerasi(false); setTab(k); setHalaman(1)
+                setVersiPopuler((v) => v + 1); setVersiInfo((v) => v + 1)
+              }}>
+              {labelTab(k)}
             </button>
           ))}
           {moderator && (
@@ -706,22 +838,43 @@ export default function RuangSuaraView({ user: _user }: { user: User }) {
 
         {modeModerasi ? <Moderasi /> : (
           <>
+            <div className="rs-cari" ref={atasDaftar}>
+              <Search size={17} aria-hidden />
+              <input type="search" value={cari} onChange={(e) => setCari(e.target.value)}
+                placeholder={`Cari di ${LABEL_TAB[tab]}…`} aria-label="Cari topik" maxLength={100} />
+              {cari && (
+                <button type="button" className="rs-ikon-btn" aria-label="Hapus pencarian" onClick={() => setCari('')}>
+                  <X size={16} />
+                </button>
+              )}
+            </div>
+            {kataKunci && !memuat && !error && (
+              <div className="rs-cari__hasil">{total} topik cocok dengan &ldquo;{kataKunci}&rdquo;</div>
+            )}
             {error && <div className="rs-kosong rs-kosong--error">{error}</div>}
             {!error && !memuat && topik.length === 0 && (
               <div className="rs-kosong">
-                {tab === 'saya' ? 'Kamu belum membuat topik.'
-                  : tab === 'semat' ? 'Belum ada topik yang disematkan. Pilih ⋯ → Sematkan pada topik.'
-                    : 'Belum ada topik. Jadilah yang pertama bersuara.'}
+                {kataKunci ? 'Tidak ada topik yang cocok dengan pencarian.'
+                  : tab === 'saya' ? 'Kamu belum membuat topik.'
+                    : tab === 'semat' ? 'Belum ada topik yang disematkan. Tekan Sematkan pada topik.'
+                      : 'Belum ada topik. Jadilah yang pertama bersuara.'}
               </div>
             )}
-            {topik.map((t) => <KartuTopik key={t.id} t={t} onUbah={ubahTopik(t.id)} />)}
-            {memuat && <div className="rs-muat">Memuat…</div>}
-            <div ref={sentinel} />
+            {memuat ? <div className="rs-muat">Memuat…</div>
+              : topik.map((t) => <KartuTopik key={t.id} t={t} onUbah={ubahTopik(t.id)} />)}
+            {!memuat && totalHalaman > 1 && (
+              <div className="rs-pagination">
+                <Pagination currentPage={halaman} totalPages={totalHalaman} limit={perHalaman}
+                  totalItems={total} recordCount={topik.length} itemLabel="topik" onPageChange={gantiHalaman} />
+              </div>
+            )}
           </>
         )}
         </div>
-        <PanelPopuler versi={versiPopuler} />
+        <PanelPopuler versi={versiPopuler}
+          onUbah={(lama, baru) => { if (ubahAngkaTab(lama, baru)) setVersiInfo((v) => v + 1) }} />
       </div>
+      <ModalLaporan />
     </div>
   )
 }

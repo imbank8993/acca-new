@@ -39,15 +39,18 @@ export class RuangSuaraController {
   @Get('saya')
   @Header('Cache-Control', 'private, no-store')
   async saya(@Req() req: any) {
-    const user = this.user(req);
-    await this.service.pastikanAkses(user);
-    return { success: true, data: { moderator: this.service.isModerator(user) } };
+    return { success: true, data: await this.service.infoSaya(this.user(req)) };
   }
 
   @Get('topik')
   @Header('Cache-Control', 'private, no-store')
-  async daftarTopik(@Req() req: any, @Query('urut') urut?: string, @Query('cursor') cursor?: string) {
-    return { success: true, ...(await this.service.daftarTopik(this.user(req), { urut, cursor })) };
+  async daftarTopik(
+    @Req() req: any,
+    @Query('urut') urut?: string,
+    @Query('halaman') halaman?: string,
+    @Query('q') q?: string,
+  ) {
+    return { success: true, ...(await this.service.daftarTopik(this.user(req), { urut, halaman, q })) };
   }
 
   @Post('topik')
@@ -137,6 +140,11 @@ export class RuangSuaraController {
   @Header('Cache-Control', 'private, no-store')
   async antrean(@Req() req: any) {
     return { success: true, data: await this.service.antreanModerasi(this.user(req)) };
+  }
+
+  @Delete('moderasi/:jenis/:id')
+  async hapusModerator(@Req() req: any, @Param('jenis') jenis: string, @Param('id') id: string) {
+    return { success: true, data: await this.service.hapusModerator(this.user(req), jenis, id) };
   }
 
   @Patch('moderasi/:jenis/:id')
