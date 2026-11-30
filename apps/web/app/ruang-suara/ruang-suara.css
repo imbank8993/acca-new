@@ -149,8 +149,62 @@
 .rs-etika-daftar li { margin: 6px 0; }
 .rs-etika-daftar b { color: #0f172a; }
 
+/* ── tata letak 60 / 40 ────────────────────────────── */
+.rs-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 20px;
+  align-items: start;
+}
+.rs-utama { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+
+/* ── panel topik populer ───────────────────────────── */
+.rs-populer {
+  position: sticky; top: 16px;
+  max-height: calc(100dvh - 32px); overflow-y: auto;
+  background: var(--rs-kartu); border: 1px solid var(--rs-garis);
+  border-radius: 14px; box-shadow: var(--rs-bayang); padding: 14px 16px;
+}
+.rs-populer__judul {
+  display: flex; align-items: center; gap: 8px;
+  font-weight: 700; font-size: 1rem; color: var(--rs-teks); margin-bottom: 8px;
+}
+.rs-populer__judul svg { color: #f97316; }
+.rs-populer__judul span { margin-left: auto; font-weight: 500; font-size: 0.75rem; color: var(--rs-teks-2); }
+.rs-populer__kosong { font-size: 0.85rem; color: var(--rs-teks-2); padding: 12px 0; }
+.rs-populer__daftar { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.rs-populer__daftar > li + li { border-top: 1px solid var(--rs-garis); }
+.rs-populer__item {
+  display: flex; gap: 12px; width: 100%; padding: 12px 4px; border: 0;
+  background: transparent; text-align: left; cursor: pointer; color: inherit; border-radius: 10px;
+}
+.rs-populer__item:hover { background: var(--rs-aksen-lembut); }
+.rs-populer__peringkat {
+  flex-shrink: 0; width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center;
+  font-weight: 700; font-size: 0.8rem; background: var(--rs-aksen-lembut); color: var(--rs-aksen);
+}
+.rs-populer__daftar > li:first-child .rs-populer__peringkat { background: rgba(249, 115, 22, 0.14); color: #ea580c; }
+.rs-populer__badan { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.rs-populer__isi {
+  font-size: 0.88rem; line-height: 1.45; color: var(--rs-teks);
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.rs-populer__statistik { display: flex; gap: 12px; font-size: 0.75rem; color: var(--rs-teks-2); }
+.rs-populer__statistik > span { display: inline-flex; align-items: center; gap: 4px; }
+.rs-populer__buka { padding: 10px 0; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+.rs-populer__buka > .rs-kartu { width: 100%; box-shadow: none; }
+
+@media (max-width: 1023px) {
+  .rs-grid { grid-template-columns: minmax(0, 1fr); }
+  .rs-populer { position: static; max-height: none; order: -1; }
+  /* Di layar sempit cukup 3 teratas agar kotak tulis tidak terdorong jauh. */
+  .rs-populer__daftar > li:nth-child(n + 4) { display: none; }
+  .rs-populer__isi { -webkit-line-clamp: 2; }
+}
+
 /* ── semat ─────────────────────────────────────────── */
-.rs-penanda-semat { color: var(--rs-aksen); flex-shrink: 0; transform: rotate(35deg); }
+.rs-kartu__aksi > button.rs-aktif-semat { color: var(--rs-aksen); }
 
 /* ── tab ───────────────────────────────────────────── */
 .rs-tab {

@@ -296,3 +296,19 @@ test('semat pribadi: tab Disematkan hanya milik pemanggil, tanpa user_id, ikut t
     assert.ok(deploy.indexOf('20261206_ruang_suara_topik_saya.sql') < deploy.indexOf('20261207_ruang_suara_semat.sql'));
   } finally { await db.close(); }
 });
+
+test('Topik Populer: urut komentar + suka, hanya 30 hari terakhir, maksimal 5, tanpa topik sepi', async () => {
+  const { db, service } = await siapkan();
+  try {
+    const t = [];
+    for (let i = 0; i < 7; i++) { t.push(await service.buatTopik(U(100 + i), { isi: `topik ${i}` })); service.jejakLaju.clear(); }
+    const skor = [0, 3, 8, 1, 5, 2, 9];
+    for (let i = 0; i < 7; i++) {
+      await db.query(`UPDATE ruang_suara_topik SET jumlah_komentar = $2, jumlah_suka = $3 WHERE id = $1`, [t[i].id, Math.ceil(skor[i] / 2), Math.floor(skor[i] / 2)]);
+    }
+    await db.query(`UPDATE ruang_suara_topik SET created_at = NOW() - INTERVAL '40 days' WHERE id = $1`, [t[6].id]);
+    const r = await service.daftarTopik(U(1), { urut: 'populer' });
+    assert.deepEqual(r.data.map((x) => x.isi), ['topik 2', 'topik 4', 'topik 1', 'topik 5', 'topik 3']);
+    assert.equal(r.cursor, null);
+  } finally { await db.close(); }
+});

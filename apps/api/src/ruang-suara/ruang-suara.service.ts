@@ -38,6 +38,8 @@ export const MAKS_KATA = 250;
 export const BATAS_LAPORAN_SEMBUNYI = 5;
 export const ALASAN_LAPORAN = ['kasar', 'perundungan', 'sara', 'spam', 'data_pribadi', 'lainnya'] as const;
 const PER_HALAMAN_TOPIK = 20;
+const JUMLAH_POPULER = 5;
+const HARI_POPULER = 30;
 const PER_HALAMAN_KOMENTAR = 30;
 const PER_HALAMAN_BALASAN = 20;
 const PRATINJAU_BALASAN = 2;
@@ -217,6 +219,7 @@ export class RuangSuaraService {
   async daftarTopik(user: UserRuangSuara, query: { urut?: string; cursor?: string }) {
     await this.pastikanAkses(user);
     if (query.urut === 'saya' || query.urut === 'semat') return this.daftarTopikTerkunci(user, query.urut, query.cursor);
+    if (query.urut === 'populer') return this.daftarTopikPopuler(user);
     const aktif = query.urut === 'aktif';
     const params: unknown[] = [];
     let where = `t.status = 'tampil'`;
@@ -297,6 +300,23 @@ export class RuangSuaraService {
       data: rows.map((r) => this.topikDto(r, flags.get(String(r.id)))),
       cursor: adaLagi ? ids[ids.length - 1] : null,
     };
+  }
+
+  /**
+   * Topik Populer (panel samping): 5 topik dengan komentar + suka terbanyak dalam
+   * 30 hari terakhir. Memakai penghitung terdenormalisasi, tanpa COUNT/JOIN.
+   */
+  private async daftarTopikPopuler(user: UserRuangSuara) {
+    const rows = await this.q(this.prisma,
+      `SELECT id::text AS id, isi, status, jumlah_komentar, jumlah_suka, created_at, diedit_at
+         FROM ruang_suara_topik
+        WHERE status = 'tampil'
+          AND created_at > NOW() - INTERVAL '${HARI_POPULER} days'
+          AND jumlah_komentar + jumlah_suka > 0
+        ORDER BY jumlah_komentar + jumlah_suka DESC, jumlah_komentar DESC, id DESC
+        LIMIT ${JUMLAH_POPULER}`);
+    const flags = await this.flagTopik(rows.map((r) => String(r.id)), user);
+    return { data: rows.map((r) => this.topikDto(r, flags.get(String(r.id)))), cursor: null };
   }
 
   /** Penanda milik_saya, sudah_suka & disematkan untuk banyak topik dalam SATU query. */

@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import Swal from 'sweetalert2'
 import {
-  Heart, MessageCircle, MoreHorizontal, Send, ShieldCheck, Flag, Pencil, Trash2, Pin, PinOff,
+  Heart, MessageCircle, MoreHorizontal, Send, ShieldCheck, Flag, Pencil, Trash2, Pin, PinOff, Flame,
   EyeOff, Eye, Drama,
 } from 'lucide-react'
 import type { User } from '@/lib/types'
@@ -442,7 +442,7 @@ function KartuTopik({ t, onUbah }: { t: Topik; onUbah: (t: Topik | null) => void
     ? { label: 'Lepas semat', icon: <PinOff size={14} />, onClick: semat }
     : { label: 'Sematkan', icon: <Pin size={14} />, onClick: semat }
 
-  const menu = [itemSemat, ...(t.milik_saya
+  const menu = [...(t.status === 'tampil' ? [] : [itemSemat]), ...(t.milik_saya
     ? [
       { label: 'Edit', icon: <Pencil size={14} />, onClick: async () => {
         const isi = await mintaTeks('Edit topik', t.isi, MAKS_KARAKTER)
@@ -471,7 +471,6 @@ function KartuTopik({ t, onUbah }: { t: Topik; onUbah: (t: Topik | null) => void
           <span className="rs-waktu">{waktuRelatif(t.created_at)}{t.diedit ? ' · diedit' : ''}</span>
         </div>
         {t.status === 'disembunyikan' && <span className="rs-lencana rs-lencana--bahaya">Disembunyikan moderator</span>}
-        {t.disematkan && <Pin size={15} className="rs-penanda-semat" aria-label="Disematkan" />}
         <Menu items={t.status === 'tampil' ? menu : menu.filter((m) => m.label === 'Hapus' || m.label === 'Lepas semat')} />
       </header>
       <p className="rs-isi rs-isi--topik">{panjang ? t.isi : `${t.isi.slice(0, 400)}…`}</p>
@@ -490,6 +489,10 @@ function KartuTopik({ t, onUbah }: { t: Topik; onUbah: (t: Topik | null) => void
         </button>
         <button type="button" onClick={() => setBukaKomentar((v) => !v)}>
           <MessageCircle size={17} /> Komentar
+        </button>
+        <button type="button" className={t.disematkan ? 'rs-aktif-semat' : ''} onClick={semat}
+          aria-pressed={t.disematkan} title={t.disematkan ? 'Lepas semat' : 'Sematkan topik ini'}>
+          <Pin size={17} fill={t.disematkan ? 'currentColor' : 'none'} /> {t.disematkan ? 'Disematkan' : 'Sematkan'}
         </button>
       </div>}
       {bukaKomentar && t.status === 'tampil' && (
@@ -552,6 +555,59 @@ function Moderasi() {
   )
 }
 
+// ───────────────────────── topik populer (panel 40%) ─────────────────────────
+
+function PanelPopuler({ versi }: { versi: number }) {
+  const [data, setData] = useState<Topik[] | null>(null)
+  const [terbuka, setTerbuka] = useState<string | null>(null)
+
+  useEffect(() => {
+    let batal = false
+    api<{ data: Topik[] }>('topik?urut=populer')
+      .then((r) => { if (!batal) setData(r.data) })
+      .catch(() => { if (!batal) setData([]) })
+    return () => { batal = true }
+  }, [versi])
+
+  const ubah = (id: string) => (baru: Topik | null) =>
+    setData((x) => x && (baru ? x.map((t) => (t.id === id ? baru : t)) : x.filter((t) => t.id !== id)))
+
+  return (
+    <aside className="rs-populer" aria-label="Topik populer">
+      <div className="rs-populer__judul">
+        <Flame size={18} /> Topik Populer
+        <span>30 hari terakhir</span>
+      </div>
+      {data === null && <div className="rs-muat">Memuat…</div>}
+      {data?.length === 0 && <div className="rs-populer__kosong">Belum ada topik yang ramai dibicarakan.</div>}
+      <ol className="rs-populer__daftar">
+        {data?.map((t, i) => (
+          <li key={t.id}>
+            {terbuka === t.id ? (
+              <div className="rs-populer__buka">
+                <button type="button" className="rs-link" onClick={() => setTerbuka(null)}>Tutup</button>
+                <KartuTopik t={t} onUbah={ubah(t.id)} />
+              </div>
+            ) : (
+              <button type="button" className="rs-populer__item" onClick={() => setTerbuka(t.id)}>
+                <span className="rs-populer__peringkat">{i + 1}</span>
+                <span className="rs-populer__badan">
+                  <span className="rs-populer__isi">{t.isi}</span>
+                  <span className="rs-populer__statistik">
+                    <span><Heart size={13} /> {t.jumlah_suka}</span>
+                    <span><MessageCircle size={13} /> {t.jumlah_komentar}</span>
+                    <span>{waktuRelatif(t.created_at)}</span>
+                  </span>
+                </span>
+              </button>
+            )}
+          </li>
+        ))}
+      </ol>
+    </aside>
+  )
+}
+
 // ───────────────────────── halaman ─────────────────────────
 
 type Urut = 'terbaru' | 'aktif' | 'saya' | 'semat'
@@ -564,6 +620,7 @@ export default function RuangSuaraView({ user: _user }: { user: User }) {
   const [moderator, setModerator] = useState(false)
   // Tab Laporan: antrean laporan, hanya tampil untuk moderator.
   const [modeModerasi, setModeModerasi] = useState(false)
+  const [versiPopuler, setVersiPopuler] = useState(0)
   const [topik, setTopik] = useState<Topik[]>([])
   const [cursor, setCursor] = useState<string | null>(null)
   const [memuat, setMemuat] = useState(true)
@@ -609,13 +666,15 @@ export default function RuangSuaraView({ user: _user }: { user: User }) {
 
   return (
     <div className="rs-halaman">
-      <div className="rs-kolom">
+      <div className="rs-kolom rs-grid">
+        <div className="rs-utama">
         <section className="rs-kartu rs-kartu--tulis">
           <KotakTulis placeholder="Apa yang ingin kamu suarakan?"
             onKirim={async (isi) => {
               try {
                 const r = await api<{ data: Topik }>('topik', { method: 'POST', body: JSON.stringify({ isi }) })
                 if (!modeModerasi && tab !== 'semat') setTopik((x) => [r.data, ...x])
+                setVersiPopuler((v) => v + 1)
                 return true
               } catch (e) { gagal(e); return false }
             }} />
@@ -633,7 +692,7 @@ export default function RuangSuaraView({ user: _user }: { user: User }) {
           {(Object.keys(LABEL_TAB) as Urut[]).map((k) => (
             <button key={k} type="button" role="tab" aria-selected={!modeModerasi && tab === k}
               className={!modeModerasi && tab === k ? 'rs-tab--aktif' : ''}
-              onClick={() => { setModeModerasi(false); setTab(k) }}>
+              onClick={() => { setModeModerasi(false); setTab(k); setVersiPopuler((v) => v + 1) }}>
               {LABEL_TAB[k]}
             </button>
           ))}
@@ -660,6 +719,8 @@ export default function RuangSuaraView({ user: _user }: { user: User }) {
             <div ref={sentinel} />
           </>
         )}
+        </div>
+        <PanelPopuler versi={versiPopuler} />
       </div>
     </div>
   )
