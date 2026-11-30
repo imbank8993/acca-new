@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import Swal from 'sweetalert2'
 import {
-  Heart, MessageCircle, MoreHorizontal, Send, ShieldCheck, Flag, Pencil, Trash2,
+  Heart, MessageCircle, MoreHorizontal, Send, ShieldCheck, Flag, Pencil, Trash2, Pin, PinOff,
   EyeOff, Eye, Drama,
 } from 'lucide-react'
 import type { User } from '@/lib/types'
@@ -21,6 +21,7 @@ interface Topik {
   alias: Alias
   milik_saya: boolean
   sudah_suka: boolean
+  disematkan: boolean
   jumlah_komentar: number
   jumlah_suka: number
   created_at: string
@@ -430,7 +431,18 @@ function KartuTopik({ t, onUbah }: { t: Topik; onUbah: (t: Topik | null) => void
     } catch (e) { gagal(e) }
   }
 
-  const menu = t.milik_saya
+  const semat = async () => {
+    try {
+      const r = await api<{ data: { disematkan: boolean } }>(
+        `topik/${t.id}/semat`, { method: t.disematkan ? 'DELETE' : 'PUT' })
+      onUbah({ ...t, ...r.data })
+    } catch (e) { gagal(e) }
+  }
+  const itemSemat = t.disematkan
+    ? { label: 'Lepas semat', icon: <PinOff size={14} />, onClick: semat }
+    : { label: 'Sematkan', icon: <Pin size={14} />, onClick: semat }
+
+  const menu = [itemSemat, ...(t.milik_saya
     ? [
       { label: 'Edit', icon: <Pencil size={14} />, onClick: async () => {
         const isi = await mintaTeks('Edit topik', t.isi, MAKS_KARAKTER)
@@ -445,7 +457,7 @@ function KartuTopik({ t, onUbah }: { t: Topik; onUbah: (t: Topik | null) => void
     : [{ label: 'Laporkan', icon: <Flag size={14} />, onClick: async () => {
       const r = await laporkan({ topik_id: t.id })
       if (r?.disembunyikan) onUbah(null)
-    } }]
+    } }])]
 
   return (
     <article className="rs-kartu">
@@ -458,7 +470,9 @@ function KartuTopik({ t, onUbah }: { t: Topik; onUbah: (t: Topik | null) => void
           </span>
           <span className="rs-waktu">{waktuRelatif(t.created_at)}{t.diedit ? ' · diedit' : ''}</span>
         </div>
-        <Menu items={menu} />
+        {t.status === 'disembunyikan' && <span className="rs-lencana rs-lencana--bahaya">Disembunyikan moderator</span>}
+        {t.disematkan && <Pin size={15} className="rs-penanda-semat" aria-label="Disematkan" />}
+        <Menu items={t.status === 'tampil' ? menu : menu.filter((m) => m.label === 'Hapus' || m.label === 'Lepas semat')} />
       </header>
       <p className="rs-isi rs-isi--topik">{panjang ? t.isi : `${t.isi.slice(0, 400)}…`}</p>
       {!panjang && <button type="button" className="rs-link" onClick={() => setPanjang(true)}>Lihat selengkapnya</button>}
@@ -470,15 +484,15 @@ function KartuTopik({ t, onUbah }: { t: Topik; onUbah: (t: Topik | null) => void
           </button>
         </div>
       )}
-      <div className="rs-kartu__aksi">
+      {t.status === 'tampil' && <div className="rs-kartu__aksi">
         <button type="button" className={t.sudah_suka ? 'rs-aktif' : ''} onClick={suka}>
           <Heart size={17} fill={t.sudah_suka ? 'currentColor' : 'none'} /> Suka
         </button>
         <button type="button" onClick={() => setBukaKomentar((v) => !v)}>
           <MessageCircle size={17} /> Komentar
         </button>
-      </div>
-      {bukaKomentar && (
+      </div>}
+      {bukaKomentar && t.status === 'tampil' && (
         <DaftarKomentar topikId={t.id}
           onJumlah={(d) => onUbah({ ...t, jumlah_komentar: Math.max(0, t.jumlah_komentar + d) })} />
       )}
@@ -540,9 +554,16 @@ function Moderasi() {
 
 // ───────────────────────── halaman ─────────────────────────
 
+type Urut = 'terbaru' | 'aktif' | 'saya' | 'semat'
+const LABEL_TAB: Record<Urut, string> = {
+  terbaru: 'Terbaru', aktif: 'Sedang Aktif', saya: 'Topik Saya', semat: 'Disematkan',
+}
+
 export default function RuangSuaraView({ user: _user }: { user: User }) {
-  const [tab, setTab] = useState<'terbaru' | 'aktif' | 'moderasi'>('terbaru')
+  const [tab, setTab] = useState<Urut>('terbaru')
   const [moderator, setModerator] = useState(false)
+  // Tab Laporan: antrean laporan, hanya tampil untuk moderator.
+  const [modeModerasi, setModeModerasi] = useState(false)
   const [topik, setTopik] = useState<Topik[]>([])
   const [cursor, setCursor] = useState<string | null>(null)
   const [memuat, setMemuat] = useState(true)
@@ -553,7 +574,7 @@ export default function RuangSuaraView({ user: _user }: { user: User }) {
     api<{ data: { moderator: boolean } }>('saya').then((r) => setModerator(r.data.moderator)).catch(() => {})
   }, [])
 
-  const muat = useCallback(async (urut: 'terbaru' | 'aktif', after: string | null) => {
+  const muat = useCallback(async (urut: Urut, after: string | null) => {
     setMemuat(true)
     setError(null)
     try {
@@ -567,21 +588,24 @@ export default function RuangSuaraView({ user: _user }: { user: User }) {
     } finally { setMemuat(false) }
   }, [])
 
-  useEffect(() => { if (tab !== 'moderasi') muat(tab, null) }, [tab, muat])
+  useEffect(() => { if (!modeModerasi) muat(tab, null) }, [tab, modeModerasi, muat])
 
   // Gulir tak terbatas
   useEffect(() => {
     const el = sentinel.current
-    if (!el || !cursor || tab === 'moderasi') return
+    if (!el || !cursor || modeModerasi) return
     const obs = new IntersectionObserver((entries) => {
       if (entries[0].isIntersecting && !memuat) muat(tab, cursor)
     }, { rootMargin: '400px' })
     obs.observe(el)
     return () => obs.disconnect()
-  }, [cursor, memuat, tab, muat])
+  }, [cursor, memuat, tab, modeModerasi, muat])
 
+  // Di tab Disematkan, topik yang dilepas semat langsung keluar dari daftar.
   const ubahTopik = (id: string) => (baru: Topik | null) =>
-    setTopik((x) => (baru ? x.map((t) => (t.id === id ? baru : t)) : x.filter((t) => t.id !== id)))
+    setTopik((x) => (baru && !(tab === 'semat' && !baru.disematkan)
+      ? x.map((t) => (t.id === id ? baru : t))
+      : x.filter((t) => t.id !== id)))
 
   return (
     <div className="rs-halaman">
@@ -591,7 +615,7 @@ export default function RuangSuaraView({ user: _user }: { user: User }) {
             onKirim={async (isi) => {
               try {
                 const r = await api<{ data: Topik }>('topik', { method: 'POST', body: JSON.stringify({ isi }) })
-                if (tab !== 'moderasi') setTopik((x) => [r.data, ...x])
+                if (!modeModerasi && tab !== 'semat') setTopik((x) => [r.data, ...x])
                 return true
               } catch (e) { gagal(e); return false }
             }} />
@@ -606,25 +630,30 @@ export default function RuangSuaraView({ user: _user }: { user: User }) {
         </section>
 
         <nav className="rs-tab" role="tablist">
-          {(['terbaru', 'aktif'] as const).map((k) => (
-            <button key={k} type="button" role="tab" aria-selected={tab === k}
-              className={tab === k ? 'rs-tab--aktif' : ''} onClick={() => setTab(k)}>
-              {k === 'terbaru' ? 'Terbaru' : 'Sedang Aktif'}
+          {(Object.keys(LABEL_TAB) as Urut[]).map((k) => (
+            <button key={k} type="button" role="tab" aria-selected={!modeModerasi && tab === k}
+              className={!modeModerasi && tab === k ? 'rs-tab--aktif' : ''}
+              onClick={() => { setModeModerasi(false); setTab(k) }}>
+              {LABEL_TAB[k]}
             </button>
           ))}
           {moderator && (
-            <button type="button" role="tab" aria-selected={tab === 'moderasi'}
-              className={tab === 'moderasi' ? 'rs-tab--aktif' : ''} onClick={() => setTab('moderasi')}>
-              <ShieldCheck size={15} /> Moderasi
+            <button type="button" role="tab" aria-selected={modeModerasi}
+              className={modeModerasi ? 'rs-tab--aktif' : ''} onClick={() => setModeModerasi(true)}>
+              <Flag size={15} /> Laporan
             </button>
           )}
         </nav>
 
-        {tab === 'moderasi' ? <Moderasi /> : (
+        {modeModerasi ? <Moderasi /> : (
           <>
             {error && <div className="rs-kosong rs-kosong--error">{error}</div>}
             {!error && !memuat && topik.length === 0 && (
-              <div className="rs-kosong">Belum ada topik. Jadilah yang pertama bersuara.</div>
+              <div className="rs-kosong">
+                {tab === 'saya' ? 'Kamu belum membuat topik.'
+                  : tab === 'semat' ? 'Belum ada topik yang disematkan. Pilih ⋯ → Sematkan pada topik.'
+                    : 'Belum ada topik. Jadilah yang pertama bersuara.'}
+              </div>
             )}
             {topik.map((t) => <KartuTopik key={t.id} t={t} onUbah={ubahTopik(t.id)} />)}
             {memuat && <div className="rs-muat">Memuat…</div>}

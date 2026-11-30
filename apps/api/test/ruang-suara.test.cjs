@@ -7,6 +7,8 @@ const { PGlite } = require('@electric-sql/pglite');
 
 const MIGRASI = 'apps/api/prisma/sql/20261204_ruang_suara.sql';
 const MIGRASI_KATA = 'apps/api/prisma/sql/20261205_ruang_suara_batas_kata.sql';
+const MIGRASI_SAYA = 'apps/api/prisma/sql/20261206_ruang_suara_topik_saya.sql';
+const MIGRASI_SEMAT = 'apps/api/prisma/sql/20261207_ruang_suara_semat.sql';
 
 function muat(file, requireFn) {
   const box = { exports: {} };
@@ -45,6 +47,8 @@ async function siapkan({ halaman = ['ruang-suara'] } = {}) {
   const db = new PGlite();
   await db.exec(fs.readFileSync(MIGRASI, 'utf8'));
   await db.exec(fs.readFileSync(MIGRASI_KATA, 'utf8'));
+  await db.exec(fs.readFileSync(MIGRASI_SAYA, 'utf8'));
+  await db.exec(fs.readFileSync(MIGRASI_SEMAT, 'utf8'));
   const access = { resolveUserAccess: async () => ({ pageIds: halaman }) };
   const service = new mod.RuangSuaraService(prismaDari(db), access);
   return { db, service };
@@ -226,5 +230,69 @@ test('batas 250 kata berlaku untuk topik dan komentar; komentar panjang muat di 
     await db.exec(sql);
     const deploy = fs.readFileSync('.github/workflows/deploy.yml', 'utf8');
     assert.ok(deploy.indexOf('20261204_ruang_suara.sql') < deploy.indexOf('20261205_ruang_suara_batas_kata.sql'));
+  } finally { await db.close(); }
+});
+
+test('Topik Saya: hanya topik milik pemanggil, berhalaman, termasuk yang disembunyikan', async () => {
+  const { db, service } = await siapkan();
+  try {
+    const a = U(1), b = U(2);
+    const milikA = [];
+    for (let i = 0; i < 25; i++) {
+      milikA.push((await service.buatTopik(U(1), { isi: `A ${i}` })).id);
+      service.jejakLaju.clear();
+      await service.buatTopik(b, { isi: `B ${i}` });
+      service.jejakLaju.clear();
+    }
+    // A berkomentar di topik B: tidak boleh membuat topik B masuk Topik Saya milik A
+    const feed = await service.daftarTopik(a, {});
+    await service.buatKomentar(a, feed.data.find((t) => t.isi.startsWith('B')).id, { isi: 'hai' });
+
+    const hal1 = await service.daftarTopik(a, { urut: 'saya' });
+    assert.equal(hal1.data.length, 20);
+    assert.ok(hal1.data.every((t) => t.isi.startsWith('A ') && t.milik_saya));
+    const hal2 = await service.daftarTopik(a, { urut: 'saya', cursor: hal1.cursor });
+    assert.equal(hal2.data.length, 5);
+    assert.equal(hal2.cursor, null);
+    assert.deepEqual([...hal1.data, ...hal2.data].map((t) => t.id).sort(), [...milikA].sort());
+
+    await db.query(`UPDATE ruang_suara_topik SET status = 'disembunyikan' WHERE id = $1`, [milikA[24]]);
+    const lagi = await service.daftarTopik(a, { urut: 'saya' });
+    assert.equal(lagi.data[0].status, 'disembunyikan');
+    assert.equal((await service.daftarTopik(U(3), { urut: 'saya' })).data.length, 0);
+    const deploy = fs.readFileSync('.github/workflows/deploy.yml', 'utf8');
+    assert.ok(deploy.indexOf('20261205_ruang_suara_batas_kata.sql') < deploy.indexOf('20261206_ruang_suara_topik_saya.sql'));
+  } finally { await db.close(); }
+});
+
+test('semat pribadi: tab Disematkan hanya milik pemanggil, tanpa user_id, ikut terhapus bersama topik', async () => {
+  const { db, service } = await siapkan();
+  try {
+    const a = U(1), b = U(2);
+    const t1 = await service.buatTopik(U(5), { isi: 'satu' });
+    const t2 = await service.buatTopik(U(6), { isi: 'dua' });
+    const t3 = await service.buatTopik(a, { isi: 'tiga milik A' });
+    await service.setSemat(a, t1.id, true);
+    await service.setSemat(a, t1.id, true); // idempoten
+    await service.setSemat(a, t3.id, true);
+    await service.setSemat(b, t2.id, true);
+
+    const semA = await service.daftarTopik(a, { urut: 'semat' });
+    assert.deepEqual(semA.data.map((t) => t.isi), ['tiga milik A', 'satu']);
+    assert.ok(semA.data.every((t) => t.disematkan));
+    assert.deepEqual((await service.daftarTopik(b, { urut: 'semat' })).data.map((t) => t.isi), ['dua']);
+    const feedA = await service.daftarTopik(a, {});
+    assert.equal(feedA.data.find((t) => t.id === t2.id).disematkan, false);
+
+    await service.setSemat(a, t1.id, false);
+    assert.deepEqual((await service.daftarTopik(a, { urut: 'semat' })).data.map((t) => t.isi), ['tiga milik A']);
+
+    const kolom = (await db.query(`SELECT column_name FROM information_schema.columns WHERE table_name = 'ruang_suara_semat'`)).rows;
+    assert.ok(!kolom.some((r) => /user/i.test(r.column_name)));
+    await service.hapusTopik(a, t3.id);
+    assert.equal((await db.query(`SELECT COUNT(*)::int n FROM ruang_suara_semat WHERE topik_id = $1`, [t3.id])).rows[0].n, 0);
+    await assert.rejects(service.setSemat(a, '99999', true), /tidak ditemukan/);
+    const deploy = fs.readFileSync('.github/workflows/deploy.yml', 'utf8');
+    assert.ok(deploy.indexOf('20261206_ruang_suara_topik_saya.sql') < deploy.indexOf('20261207_ruang_suara_semat.sql'));
   } finally { await db.close(); }
 });

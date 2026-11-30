@@ -92,6 +92,16 @@ export class RuangSuaraController {
     return { success: true, data: await this.service.setSukaTopik(this.user(req), id, false) };
   }
 
+  @Put('topik/:id/semat')
+  async semat(@Req() req: any, @Param('id') id: string) {
+    return { success: true, data: await this.service.setSemat(this.user(req), id, true) };
+  }
+
+  @Delete('topik/:id/semat')
+  async lepasSemat(@Req() req: any, @Param('id') id: string) {
+    return { success: true, data: await this.service.setSemat(this.user(req), id, false) };
+  }
+
   @Get('komentar/:id/balasan')
   @Header('Cache-Control', 'private, no-store')
   async daftarBalasan(@Req() req: any, @Param('id') id: string, @Query('cursor') cursor?: string) {

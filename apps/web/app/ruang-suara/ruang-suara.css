@@ -16,7 +16,7 @@
   --rs-hati: #e11d48;
   --rs-bayang: 0 1px 2px rgba(15, 23, 42, 0.06), 0 1px 3px rgba(15, 23, 42, 0.04);
   min-height: 100%;
-  padding: 20px 16px 48px;
+  padding: 24px;
   background: var(--rs-bg);
   color: var(--rs-teks);
 }
@@ -38,7 +38,9 @@
 .rs-halaman, .rs-halaman *, .rs-halaman *::before, .rs-halaman *::after { box-sizing: border-box; }
 
 .rs-kolom {
-  max-width: 680px;
+  /* Lebar mengikuti halaman lain (mis. Catatan Saya): penuh hingga 1440px. */
+  width: 100%;
+  max-width: 1440px;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
@@ -147,13 +149,17 @@
 .rs-etika-daftar li { margin: 6px 0; }
 .rs-etika-daftar b { color: #0f172a; }
 
+/* ── semat ─────────────────────────────────────────── */
+.rs-penanda-semat { color: var(--rs-aksen); flex-shrink: 0; transform: rotate(35deg); }
+
 /* ── tab ───────────────────────────────────────────── */
 .rs-tab {
   display: flex; gap: 4px; padding: 4px; border-radius: 12px;
+  overflow-x: auto; scrollbar-width: none;
   background: var(--rs-kartu); border: 1px solid var(--rs-garis);
 }
 .rs-tab > button {
-  flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  flex: 1 0 auto; white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   padding: 8px 10px; border: 0; border-radius: 9px; background: transparent;
   color: var(--rs-teks-2); font-weight: 600; font-size: 0.875rem; cursor: pointer;
 }
@@ -227,7 +233,7 @@
 }
 
 @media (max-width: 640px) {
-  .rs-halaman { padding: 12px 8px 40px; }
+  .rs-halaman { padding: 16px 12px; }
   .rs-kartu { border-radius: 12px; padding: 12px 12px 4px; }
   .rs-balasan { margin-left: 28px; }
 }
