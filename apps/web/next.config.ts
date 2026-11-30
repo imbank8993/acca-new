@@ -1,15 +1,22 @@
 import type { NextConfig } from "next";
 import path from "path";
 
+// Dibekukan sekali per build (bukan per request), lalu dipakai
+// components/AppUpdateChecker.tsx untuk mendeteksi PWA iOS yang macet di
+// build lama — WKWebView standalone tidak refetch sendiri seperti tab
+// Safari biasa. VERCEL_GIT_COMMIT_SHA otomatis tersedia saat build di
+// Vercel; Date.now() jadi fallback untuk build lokal/non-Vercel.
+const BUILD_ID = process.env.VERCEL_GIT_COMMIT_SHA || String(Date.now());
+
 const nextConfig: NextConfig = {
-  // Dibekukan sekali per build (bukan per request), lalu dipakai
-  // components/AppUpdateChecker.tsx untuk mendeteksi PWA iOS yang macet di
-  // build lama — WKWebView standalone tidak refetch sendiri seperti tab
-  // Safari biasa. VERCEL_GIT_COMMIT_SHA otomatis tersedia saat build di
-  // Vercel; Date.now() jadi fallback untuk build lokal/non-Vercel.
+  // Perlindungan version skew: tab yang dibuka sebelum deploy memegang berkas JS
+  // build lama yang sudah tidak ada di server, sehingga navigasi (mis. login →
+  // /dashboard) macet di animasi memuat. Dengan deploymentId, Next.js mendeteksi
+  // build yang berbeda dan otomatis memuat ulang halaman penuh.
+  deploymentId: BUILD_ID,
   transpilePackages: ["@acca/shared", "react-icons"],
   env: {
-    NEXT_PUBLIC_BUILD_ID: process.env.VERCEL_GIT_COMMIT_SHA || String(Date.now()),
+    NEXT_PUBLIC_BUILD_ID: BUILD_ID,
   },
   turbopack: {
     root: path.resolve(__dirname, "../.."),
