@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import Swal from 'sweetalert2'
 import {
-  Heart, MessageCircle, MoreHorizontal, Send, ShieldCheck, Flag, Pencil, Trash2, Bookmark, BookmarkMinus, Flame, Search, X, Bell, CheckCheck, CornerDownRight,
+  Heart, MessageCircle, MoreHorizontal, Send, ShieldCheck, Flag, Pencil, Trash2, Bookmark, BookmarkMinus, Flame, Search, X, Bell, CheckCheck, CornerDownRight, Clock, TrendingUp, UserRound,
   EyeOff, Eye, Drama,
 } from 'lucide-react'
 import type { User } from '@/lib/types'
@@ -851,6 +851,9 @@ function ModalTopik({ topikId, onClose }: { topikId: string; onClose: () => void
 // ───────────────────────── halaman ─────────────────────────
 
 type Urut = 'terbaru' | 'aktif' | 'saya' | 'semat'
+const IKON_TAB: Record<Urut, typeof Clock> = {
+  terbaru: Clock, aktif: TrendingUp, saya: UserRound, semat: Bookmark,
+}
 const LABEL_TAB: Record<Urut, string> = {
   terbaru: 'Terbaru', aktif: 'Sedang Aktif', saya: 'Topik Saya', semat: 'Disematkan',
 }
@@ -928,9 +931,11 @@ export default function RuangSuaraView({ user: _user }: { user: User }) {
 
   const labelTab = (k: Urut) => {
     const n = k === 'saya' ? jumlahTab?.saya : k === 'semat' ? jumlahTab?.semat : undefined
+    const Ikon = IKON_TAB[k]
     return (
       <>
-        {LABEL_TAB[k]}
+        <Ikon size={16} aria-hidden />
+        <span className="rs-tab__label">{LABEL_TAB[k]}</span>
         {n !== undefined && <span className="rs-tab__angka">{n}</span>}
       </>
     )
@@ -971,6 +976,7 @@ export default function RuangSuaraView({ user: _user }: { user: User }) {
           {(Object.keys(LABEL_TAB) as Urut[]).map((k) => (
             <button key={k} type="button" role="tab" aria-selected={!modeModerasi && tab === k}
               className={!modeModerasi && tab === k ? 'rs-tab--aktif' : ''}
+              title={LABEL_TAB[k]} aria-label={LABEL_TAB[k]}
               onClick={() => {
                 setModeModerasi(false); setTab(k); setHalaman(1)
                 setVersiPopuler((v) => v + 1); setVersiInfo((v) => v + 1)
@@ -980,8 +986,9 @@ export default function RuangSuaraView({ user: _user }: { user: User }) {
           ))}
           {moderator && (
             <button type="button" role="tab" aria-selected={modeModerasi}
-              className={modeModerasi ? 'rs-tab--aktif' : ''} onClick={() => setModeModerasi(true)}>
-              <Flag size={15} /> Laporan
+              className={modeModerasi ? 'rs-tab--aktif' : ''} onClick={() => setModeModerasi(true)}
+              title="Laporan" aria-label="Laporan">
+              <Flag size={16} aria-hidden /> <span className="rs-tab__label">Laporan</span>
             </button>
           )}
         </nav>
