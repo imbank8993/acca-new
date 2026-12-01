@@ -398,12 +398,15 @@
   .rs-kartu__aksi > button { gap: 8px; }
 }
 
-/* ── Kolom feed sempit (HP atau layar menengah): tab cukup ikon (+ angka)
-      agar muat satu baris tanpa geser. Mengikuti lebar kolom, bukan layar. ── */
+/* ── Tab: kolom feed lebar → teks saja; kolom sempit (HP / layar menengah)
+      → ikon saja (+ angka), agar muat satu baris tanpa geser.
+      Mengikuti lebar kolom feed, bukan lebar layar. ── */
 .rs-utama { container-type: inline-size; container-name: rs-utama; }
-@container rs-utama (max-width: 640px) {
+.rs-tab > button > svg { display: none; }
+@container rs-utama (max-width: 560px) {
   .rs-tab { overflow-x: visible; }
   .rs-tab > button { flex: 1 1 0; min-width: 0; padding: 9px 4px; gap: 4px; }
+  .rs-tab > button > svg { display: block; }
   .rs-tab__label { display: none; }
   .rs-tab__angka { margin-left: 0; min-width: 18px; padding: 0 5px; font-size: 0.68rem; }
 }
